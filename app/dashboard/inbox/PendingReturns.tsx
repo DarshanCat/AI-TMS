@@ -11,13 +11,14 @@ interface PendingTool {
   issued_by: string | null;
   ts: string | null;
   inuse: number;
+  life: number | null;
 }
 
 export default function PendingReturns({
   onAdd,
   refreshKey,
 }: {
-  onAdd: (toolId: string, machine: string, person: string, qty: number) => void;
+  onAdd: (toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null) => void;
   refreshKey: number;
 }) {
   const [tools, setTools] = useState<PendingTool[]>([]);
@@ -33,7 +34,7 @@ export default function PendingReturns({
         const supabase = createClient();
         const { data: inv } = await supabase
           .from("tool_inventory")
-          .select("tool_id,name,inuse,loc")
+          .select("tool_id,name,inuse,loc,life")
           .gt("inuse", 0)
           .order("tool_id", { ascending: true })
           .limit(500);
@@ -46,7 +47,7 @@ export default function PendingReturns({
           return;
         }
 
-        const ids = inv.map((t) => t.tool_id);
+        const ids = (inv as any[]).map((t) => t.tool_id);
         const { data: ledger } = await supabase
           .from("tool_ledger")
           .select("tool_id,machine,person,issued_by,ts")
@@ -55,7 +56,7 @@ export default function PendingReturns({
           .order("ts", { ascending: false });
 
         const latestIssue = new Map<string, { machine: string | null; person: string | null; issued_by: string | null; ts: string | null }>();
-        for (const row of ledger ?? []) {
+        for (const row of (ledger as any[]) ?? []) {
           if (!latestIssue.has(row.tool_id)) {
             latestIssue.set(row.tool_id, {
               machine: row.machine,
@@ -66,7 +67,7 @@ export default function PendingReturns({
           }
         }
 
-        const result: PendingTool[] = inv.map((t) => {
+        const result: PendingTool[] = (inv as any[]).map((t: any) => {
           const issue = latestIssue.get(t.tool_id);
           return {
             tool_id: t.tool_id,
@@ -76,6 +77,7 @@ export default function PendingReturns({
             issued_by: issue?.issued_by ?? null,
             ts: issue?.ts ?? null,
             inuse: t.inuse,
+            life: t.life !== undefined && t.life !== null ? Number(t.life) : null,
           };
         });
 
@@ -152,13 +154,14 @@ export default function PendingReturns({
                 <th>Machine / Location</th>
                 <th>Operator</th>
                 <th>Issued Date</th>
+                <th className="right">Current Life</th>
                 <th className="right">Action</th>
               </tr>
             </thead>
             <tbody>
               {displayList.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 12 }}>
+                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 12 }}>
                     No matching tools currently issued.
                   </td>
                 </tr>
@@ -174,12 +177,15 @@ export default function PendingReturns({
                       <td>{t.machine ?? "—"}</td>
                       <td>{t.person ?? "—"}</td>
                       <td className="muted">{dateStr}</td>
+                      <td className="num" style={{ fontWeight: 600, color: t.life ? "#2980b9" : "#888" }}>
+                        {t.life !== null && t.life !== undefined ? `${t.life}m` : "—"}
+                      </td>
                       <td className="right">
                         <button
                           type="button"
                           className="btn"
                           style={{ fontSize: 11, padding: "3px 8px" }}
-                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1)}
+                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1, t.life)}
                         >
                           + Return
                         </button>

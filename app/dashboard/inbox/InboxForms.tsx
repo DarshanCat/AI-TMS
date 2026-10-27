@@ -6,7 +6,7 @@ import { parseLogFile } from "./parseLogFile";
 import PendingReturns from "./PendingReturns";
 
 type Vals = Record<string, string>;
-interface RowDraft { rowKey: string; tool_id: string; qty: string; vals: Vals; resolvedName?: string; }
+interface RowDraft { rowKey: string; tool_id: string; qty: string; vals: Vals; resolvedName?: string; recordedLife?: number | null; }
 interface PostResult { id: string; ok: boolean; errors: string[]; warnings: string[]; txn_id?: string; rowKey?: string; }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -42,7 +42,7 @@ function Field({ f, value, onChange }: { f: FieldSpec; value: string; onChange: 
   );
 }
 
-export default function InboxForms() {
+export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolean }) {
   const [active, setActive] = useState<LogSpec>(LOGS[0]);
   const [header, setHeader] = useState<Vals>(() => initHeader(LOGS[0]));
   const [rows, setRows] = useState<RowDraft[]>(() => [initRow(LOGS[0])]);
@@ -68,12 +68,13 @@ export default function InboxForms() {
   const addRow = () => setRows((rs) => [...rs, initRow(active)]);
   const delRow = (i: number) => setRows((rs) => rs.length === 1 ? rs : rs.filter((_, j) => j !== i));
 
-  function addReturnRow(toolId: string, machine: string, person: string, qty: number) {
+  function addReturnRow(toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null) {
     setRows((rs) => {
       const base = rs.length === 1 && !rs[0].tool_id.trim() ? [] : rs;
       const row = initRow(active);
       row.tool_id = toolId;
       row.qty = String(qty);
+      row.recordedLife = recordedLife ?? null;
       return [...base, row];
     });
     setHeader((h) => ({
@@ -106,6 +107,10 @@ export default function InboxForms() {
   }
 
   async function post() {
+    if (isReadOnly) {
+      setSummary("Posting disabled: Viewer role has read-only access.");
+      return;
+    }
     if (busy) return;
     setBusy(true); setResults(null); setSummary("");
     const skippedNoName: string[] = [];
@@ -309,7 +314,7 @@ export default function InboxForms() {
                           placeholder={isNewTool ? "type the ID your team decided" : "e.g. SC 0680 035 01"}
                           allowNew={isNewTool}
                           onResolved={(m) => setRows((rs) => rs.map((row, j) =>
-                            j === i ? { ...row, resolvedName: m?.name ?? undefined } : row))}
+                            j === i ? { ...row, resolvedName: m?.name ?? undefined, recordedLife: m?.life ?? null } : row))}
                         />
                       </td>
                       {!isInward && (
@@ -353,6 +358,29 @@ export default function InboxForms() {
                             </td>
                           );
                         }
+                        if (f.maps === "life" && active.key === "return") {
+                          const currentLife = r.recordedLife !== undefined && r.recordedLife !== null ? r.recordedLife : 0;
+                          const runVal = Number(r.vals[f.key]) || 0;
+                          const newCumulative = runVal > 0 ? (currentLife + runVal).toFixed(2) : null;
+                          return (
+                            <td key={f.key} style={{ minWidth: 140 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10, color: "#1e4e5c" }}>
+                                  <span>Recorded: <b>{currentLife}m</b></span>
+                                  {newCumulative && <span style={{ color: "#2e7d5b", fontWeight: 700 }}>↳ Total: {newCumulative}m</span>}
+                                </div>
+                                <input
+                                  className="input num"
+                                  type="number"
+                                  step="0.01"
+                                  placeholder={currentLife > 0 ? "+ run (e.g. 0.2m)" : "e.g. 0.5m"}
+                                  value={r.vals[f.key] ?? ""}
+                                  onChange={(e) => setRVal(i, f.key, e.target.value)}
+                                />
+                              </div>
+                            </td>
+                          );
+                        }
                         return (
                           <td key={f.key}>
                             <Field f={f} value={r.vals[f.key] ?? ""} onChange={(v) => setRVal(i, f.key, v)} />
@@ -383,7 +411,14 @@ export default function InboxForms() {
             <button className="btn-ghost" style={{ border: "1px solid var(--line)", cursor: "pointer" }} onClick={addRow}>+ Add row</button>
             <div className="spacer" />
             {summary && <span className="muted" style={{ fontSize: 13 }}>{summary}</span>}
-            <button className="btn" onClick={post} disabled={busy}>{busy ? "Posting…" : "Post all"}</button>
+            <button
+              className="btn"
+              onClick={post}
+              disabled={busy || isReadOnly}
+              style={isReadOnly ? { opacity: 0.6, cursor: "not-allowed" } : undefined}
+            >
+              {isReadOnly ? "Post (Disabled for Viewer)" : busy ? "Posting…" : "Post all"}
+            </button>
           </div>
         </div>
       </div>

@@ -23,7 +23,7 @@ export default async function ScrapRegisterPage() {
   const live = invRows.length > 0;
 
   if (live) {
-    const ids = invRows.map((r) => r.tool_id);
+    const ids = (invRows as any[]).map((r: any) => r.tool_id);
     const { data: ledger } = await supabase
       .from("tool_ledger")
       .select("tool_id,ts,qty,person,condition,remarks")
@@ -32,11 +32,11 @@ export default async function ScrapRegisterPage() {
       .order("ts", { ascending: false });
 
     const lastScrapByTool = new Map<string, { ts: string; qty: number; person: string | null; condition: string | null; remarks: string | null }>();
-    for (const l of ledger ?? []) {
+    for (const l of (ledger as any[]) ?? []) {
       if (!lastScrapByTool.has(l.tool_id)) lastScrapByTool.set(l.tool_id, l);
     }
 
-    rows = invRows.map((r) => {
+    rows = (invRows as any[]).map((r: any) => {
       const last = lastScrapByTool.get(r.tool_id);
       return {
         tool_id: r.tool_id,

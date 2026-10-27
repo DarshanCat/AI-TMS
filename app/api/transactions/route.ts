@@ -51,9 +51,9 @@ export async function POST(req: Request) {
           continue;
         }
 
-        const existingIds = (existing ?? []).map((r) => r.tool_id as string);
+        const existingIds = (existing ?? []).map((r: any) => r.tool_id as string);
         let nn = 1;
-        const taken = new Set(existingIds.map((e) => e.toUpperCase()));
+        const taken = new Set(existingIds.map((e: string) => e.toUpperCase()));
         while (taken.has(`${base} ${String(nn).padStart(2, "0")}`.toUpperCase())) nn++;
         txn.id = `${base} ${String(nn).padStart(2, "0")}`;
       }

@@ -10,7 +10,7 @@ export default async function DashboardPage() {
   const rows = inv ?? [];
   const has = rows.length > 0;
   const sum = (k: "avail" | "inuse" | "wregr" | "atregr" | "wscrap" | "scrap") =>
-    rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+    rows.reduce((a: number, r: any) => a + (Number(r[k]) || 0), 0);
 
   // Live KPI totals computed from tool_inventory
   const kpis = [

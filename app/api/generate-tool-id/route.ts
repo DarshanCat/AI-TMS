@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     .select("tool_id")
     .ilike("tool_id", `${base}%`);
 
-  const taken = new Set((existing ?? []).map((r) => (r.tool_id as string).toUpperCase()));
+  const taken = new Set((existing ?? []).map((r: any) => String(r.tool_id || "").toUpperCase()));
   let nn = 1;
   while (taken.has(`${base} ${String(nn).padStart(2, "0")}`.toUpperCase())) nn++;
   const id = `${base} ${String(nn).padStart(2, "0")}`;

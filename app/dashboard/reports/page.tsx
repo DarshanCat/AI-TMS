@@ -36,9 +36,9 @@ interface InventoryRow {
   life: number | null;
 }
 
-function computeDaysOut(issuedAt: string): { daysOut: number; expectedReturn: string; isOverdue: boolean } {
+function computeDaysOut(issuedAt: any): { daysOut: number; expectedReturn: string; isOverdue: boolean } {
   if (!issuedAt) return { daysOut: 0, expectedReturn: "—", isOverdue: false };
-  const issueDate = new Date(issuedAt.replace(" ", "T"));
+  const issueDate = issuedAt instanceof Date ? issuedAt : new Date(String(issuedAt).replace(" ", "T"));
   if (isNaN(issueDate.getTime())) return { daysOut: 0, expectedReturn: "—", isOverdue: false };
   const now = Date.now();
   const daysOut = Math.max(0, Math.floor((now - issueDate.getTime()) / (1000 * 60 * 60 * 24)));
@@ -113,7 +113,7 @@ export default async function ReportsPage() {
         issued_to: issuedTo,
         person,
         issued_by: issuedBy,
-        issued_at: issuedAt,
+        issued_at: issuedAt ? String(issuedAt) : "",
         expected_return: expectedReturn,
         days_out: daysOut,
         is_overdue: isOverdue,

@@ -8,6 +8,7 @@ export interface ToolMatch {
   name: string | null;
   type: string | null;
   status: string;
+  life?: number | null;
 }
 
 const STATUS_CHIP: Record<string, string> = {
@@ -56,7 +57,7 @@ export default function ToolIdAutocomplete({
       const supabase = createClient();
       const { data } = await supabase
         .from("tool_inventory")
-        .select("tool_id,name,type,status")
+        .select("tool_id,name,type,status,life")
         .ilike("tool_id", `%${q}%`)
         .order("tool_id", { ascending: true })
         .limit(30);
@@ -73,7 +74,7 @@ export default function ToolIdAutocomplete({
         const firstTwo = upperQ.slice(0, 2);
         const { data: broad } = await supabase
           .from("tool_inventory")
-          .select("tool_id,name,type,status")
+          .select("tool_id,name,type,status,life")
           .ilike("tool_id", `${firstTwo}%`)
           .limit(300);
         const scored = ((broad as ToolMatch[]) ?? [])

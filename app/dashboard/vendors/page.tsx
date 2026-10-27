@@ -110,7 +110,7 @@ export default async function VendorsPage() {
   const live = invRows.length > 0;
 
   if (live) {
-    const ids = invRows.map((r) => r.tool_id);
+    const ids = (invRows as any[]).map((r: any) => r.tool_id);
     const { data: ledger } = await supabase
       .from("tool_ledger")
       .select("tool_id,ts,qty,dc,tofrom")
@@ -119,11 +119,11 @@ export default async function VendorsPage() {
       .order("ts", { ascending: false });
 
     const lastDispatchByTool = new Map<string, { ts: string; qty: number; dc: string | null; tofrom: string | null }>();
-    for (const l of ledger ?? []) {
+    for (const l of (ledger as any[]) ?? []) {
       if (!lastDispatchByTool.has(l.tool_id)) lastDispatchByTool.set(l.tool_id, l);
     }
 
-    rows = invRows.map((r) => {
+    rows = (invRows as any[]).map((r: any) => {
       const last = lastDispatchByTool.get(r.tool_id);
       return {
         tool_id: r.tool_id,
