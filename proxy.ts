@@ -35,18 +35,22 @@ export async function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
 
     if (!user && path.startsWith("/dashboard")) {
-      const loginUrl = new URL("/login", request.url);
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
       return NextResponse.redirect(loginUrl);
     }
 
     if (user && (path === "/login" || path === "/register")) {
-      const dashboardUrl = new URL("/dashboard", request.url);
+      const dashboardUrl = request.nextUrl.clone();
+      dashboardUrl.pathname = "/dashboard";
       return NextResponse.redirect(dashboardUrl);
     }
   } catch (err) {
     console.error("Proxy auth check error:", err);
     if (request.nextUrl.pathname.startsWith("/dashboard")) {
-      return NextResponse.redirect(new URL("/login", request.url));
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      return NextResponse.redirect(loginUrl);
     }
   }
 
