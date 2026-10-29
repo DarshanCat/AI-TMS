@@ -8,12 +8,14 @@ export default function MasterClient({
   initialRegrind,
   initialScrap,
   vendorSuggestions = [],
+  brandSuggestions = [],
   isAdmin,
 }: {
   initialTools: MasterToolRow[];
   initialRegrind: RegrindRow[];
   initialScrap: ScrapRow[];
   vendorSuggestions?: string[];
+  brandSuggestions?: string[];
   isAdmin: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<"master" | "regrind" | "scrap">("master");
@@ -38,17 +40,27 @@ export default function MasterClient({
   const [newToolType, setNewToolType] = useState("Solid Carbide");
   const [newToolLoc, setNewToolLoc] = useState("VSPL store");
   const [newToolVendor, setNewToolVendor] = useState("");
+  const [newToolBrand, setNewToolBrand] = useState("");
+  const [newToolSupplierCode, setNewToolSupplierCode] = useState("");
   const [newToolPrice, setNewToolPrice] = useState("");
+  const [newToolExpectedLife, setNewToolExpectedLife] = useState("");
+  const [newToolLifeUom, setNewToolLifeUom] = useState("Meters");
+  const [newToolCurrentLife, setNewToolCurrentLife] = useState("");
+  const [newToolMaxRegrind, setNewToolMaxRegrind] = useState("0");
   const [newToolQty, setNewToolQty] = useState(1);
-  const [newToolLife, setNewToolLife] = useState("");
 
   // Edit Tool Form
   const [editName, setEditName] = useState("");
   const [editType, setEditType] = useState("");
   const [editLoc, setEditLoc] = useState("");
   const [editVendor, setEditVendor] = useState("");
+  const [editBrand, setEditBrand] = useState("");
+  const [editSupplierCode, setEditSupplierCode] = useState("");
   const [editPrice, setEditPrice] = useState("");
-  const [editLife, setEditLife] = useState("");
+  const [editExpectedLife, setEditExpectedLife] = useState("");
+  const [editLifeUom, setEditLifeUom] = useState("Meters");
+  const [editCurrentLife, setEditCurrentLife] = useState("");
+  const [editMaxRegrind, setEditMaxRegrind] = useState("0");
 
   // Add Regrind Form
   const [regrindToolId, setRegrindToolId] = useState("");
@@ -69,7 +81,7 @@ export default function MasterClient({
   const [scrapPerson, setScrapPerson] = useState("Setter");
   const [scrapRemarks, setScrapRemarks] = useState("to disposal store");
 
-  // Unique vendor suggestions combining initial + live tools
+  // Unique vendor and brand suggestions combining initial + live tools
   const allVendors = Array.from(
     new Set([
       ...vendorSuggestions,
@@ -77,8 +89,17 @@ export default function MasterClient({
     ])
   ).sort();
 
+  const allBrands = Array.from(
+    new Set([
+      ...brandSuggestions,
+      ...tools.map((t) => t.brand).filter(Boolean),
+    ])
+  ).sort();
+
   // Metrics
   const activeVendorsCount = new Set(tools.map((t) => t.vendor).filter(Boolean)).size;
+  const activeBrandsCount = new Set(tools.map((t) => t.brand).filter(Boolean)).size;
+  const toolsWithLifeRating = tools.filter((t) => t.expected_life && Number(t.expected_life) > 0).length;
   const totalValuation = tools.reduce((sum, t) => {
     return sum + (t.unit_price ? Number(t.unit_price) * (t.owned || 0) : 0);
   }, 0);
@@ -93,7 +114,10 @@ export default function MasterClient({
       t.type.toLowerCase().includes(s) ||
       t.storage_location.toLowerCase().includes(s) ||
       (t.vendor || "").toLowerCase().includes(s) ||
-      (t.unit_price !== null && String(t.unit_price).includes(s))
+      (t.brand || "").toLowerCase().includes(s) ||
+      (t.supplier_code || "").toLowerCase().includes(s) ||
+      (t.unit_price !== null && String(t.unit_price).includes(s)) ||
+      (t.expected_life !== null && String(t.expected_life).includes(s))
     );
   });
 
@@ -133,6 +157,8 @@ export default function MasterClient({
     setBusy(true);
     setMsg(null);
     try {
+      const expLife = newToolExpectedLife ? Number(newToolExpectedLife) : null;
+      const curLife = newToolCurrentLife ? Number(newToolCurrentLife) : null;
       const res = await fetch("/api/admin/tools", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -142,9 +168,15 @@ export default function MasterClient({
           type: newToolType.trim(),
           loc: newToolLoc.trim(),
           vendor: newToolVendor.trim(),
+          brand: newToolBrand.trim(),
+          supplier_code: newToolSupplierCode.trim(),
           unit_price: newToolPrice ? Number(newToolPrice) : null,
+          expected_life: expLife,
+          life_uom: newToolLifeUom.trim() || "Meters",
+          current_life: curLife || 0,
+          max_regrind: Number(newToolMaxRegrind) || 0,
           avail: Number(newToolQty) || 0,
-          life: newToolLife ? Number(newToolLife) : null,
+          life: curLife,
         }),
       });
       const data = await res.json();
@@ -156,12 +188,18 @@ export default function MasterClient({
         type: newToolType.trim(),
         storage_location: newToolLoc.trim(),
         vendor: newToolVendor.trim(),
+        brand: newToolBrand.trim(),
+        supplier_code: newToolSupplierCode.trim(),
         unit_price: newToolPrice ? Number(newToolPrice) : null,
+        expected_life: expLife,
+        life_uom: newToolLifeUom.trim() || "Meters",
+        current_life: curLife || 0,
+        max_regrind: Number(newToolMaxRegrind) || 0,
         status: "Available",
         avail: Number(newToolQty) || 0,
         inuse: 0,
         owned: Number(newToolQty) || 0,
-        life: newToolLife ? Number(newToolLife) : null,
+        life: curLife,
       };
 
       setTools((prev) => [newRow, ...prev]);
@@ -169,9 +207,14 @@ export default function MasterClient({
       setNewToolId("");
       setNewToolName("");
       setNewToolVendor("");
+      setNewToolBrand("");
+      setNewToolSupplierCode("");
       setNewToolPrice("");
-      setNewToolLife("");
-      setMsg({ ok: true, text: `Tool ${newRow.tool_id} registered into Master catalog with vendor & pricing!` });
+      setNewToolExpectedLife("");
+      setNewToolLifeUom("Meters");
+      setNewToolCurrentLife("");
+      setNewToolMaxRegrind("0");
+      setMsg({ ok: true, text: `Tool ${newRow.tool_id} registered into Master catalog with supplier details & rated life!` });
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
     } finally {
@@ -185,8 +228,13 @@ export default function MasterClient({
     setEditType(t.type);
     setEditLoc(t.storage_location);
     setEditVendor(t.vendor || "");
+    setEditBrand(t.brand || "");
+    setEditSupplierCode(t.supplier_code || "");
     setEditPrice(t.unit_price !== null ? String(t.unit_price) : "");
-    setEditLife(t.life !== null ? String(t.life) : "");
+    setEditExpectedLife(t.expected_life !== null ? String(t.expected_life) : "");
+    setEditLifeUom(t.life_uom || "Meters");
+    setEditCurrentLife(t.current_life !== null ? String(t.current_life) : (t.life !== null ? String(t.life) : ""));
+    setEditMaxRegrind(t.max_regrind !== undefined && t.max_regrind !== null ? String(t.max_regrind) : "0");
   }
 
   async function handleEditTool(e: React.FormEvent) {
@@ -195,6 +243,8 @@ export default function MasterClient({
     setBusy(true);
     setMsg(null);
     try {
+      const expLife = editExpectedLife ? Number(editExpectedLife) : null;
+      const curLife = editCurrentLife ? Number(editCurrentLife) : null;
       const res = await fetch("/api/admin/tools", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -204,8 +254,14 @@ export default function MasterClient({
           type: editType.trim(),
           loc: editLoc.trim(),
           vendor: editVendor.trim(),
+          brand: editBrand.trim(),
+          supplier_code: editSupplierCode.trim(),
           unit_price: editPrice ? Number(editPrice) : null,
-          life: editLife ? Number(editLife) : null,
+          expected_life: expLife,
+          life_uom: editLifeUom.trim() || "Meters",
+          current_life: curLife || 0,
+          max_regrind: Number(editMaxRegrind) || 0,
+          life: curLife,
         }),
       });
       const data = await res.json();
@@ -220,14 +276,20 @@ export default function MasterClient({
                 type: editType.trim(),
                 storage_location: editLoc.trim(),
                 vendor: editVendor.trim(),
+                brand: editBrand.trim(),
+                supplier_code: editSupplierCode.trim(),
                 unit_price: editPrice ? Number(editPrice) : null,
-                life: editLife ? Number(editLife) : null,
+                expected_life: expLife,
+                life_uom: editLifeUom.trim() || "Meters",
+                current_life: curLife || 0,
+                max_regrind: Number(editMaxRegrind) || 0,
+                life: curLife,
               }
             : t
         )
       );
       setShowEditTool(null);
-      setMsg({ ok: true, text: `Master record for ${showEditTool.tool_id} updated with vendor and pricing.` });
+      setMsg({ ok: true, text: `Master record for ${showEditTool.tool_id} updated with supplier details and rated tool life.` });
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
     } finally {
@@ -435,8 +497,12 @@ export default function MasterClient({
           <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#1e4e5c" }}>{tools.length.toLocaleString()} tools</div>
         </div>
         <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #00838f" }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Vendors & Suppliers</div>
-          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#00838f" }}>{activeVendorsCount} registered</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Vendors & Brands</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#00838f" }}>{activeVendorsCount} vendors · {activeBrandsCount} makes</div>
+        </div>
+        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #3b82f6" }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Rated Tool Life</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#3b82f6" }}>{toolsWithLifeRating} rated</div>
         </div>
         <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #27ae60" }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Total Catalog Valuation</div>
@@ -513,73 +579,138 @@ export default function MasterClient({
                 <th>Tool Name</th>
                 <th>Type</th>
                 <th>Permanent Storage Location</th>
-                <th>Vendor / Supplier</th>
+                <th>Supplier & Make</th>
                 <th className="right">Unit Price</th>
                 <th className="right">Total Value</th>
                 <th className="right">In Store</th>
                 <th className="right">In Use</th>
                 <th className="right">Owned</th>
-                <th className="right">Cumulative Life</th>
+                <th>Rated Capacity & Life Used</th>
                 <th>Status</th>
                 {isAdmin && <th style={{ textAlign: "center" }}>Actions</th>}
               </tr>
             </thead>
             <tbody>
-              {filtTools.map((t) => (
-                <tr key={t.tool_id}>
-                  <td className="id" style={{ fontWeight: 700 }}>{t.tool_id}</td>
-                  <td>{t.name}</td>
-                  <td className="muted" style={{ fontSize: 12 }}>{t.type}</td>
-                  <td>
-                    <span
-                      style={{
-                        padding: "2px 8px",
-                        background: "#eef2f5",
-                        borderRadius: 4,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: "#2c3e50",
-                      }}
-                    >
-                      {t.storage_location || "VSPL store"}
-                    </span>
-                  </td>
-                  <td>
-                    {t.vendor ? (
+              {filtTools.map((t) => {
+                const rated = t.expected_life ? Number(t.expected_life) : null;
+                const used = t.current_life ? Number(t.current_life) : (t.life ? Number(t.life) : 0);
+                const uom = t.life_uom || "Meters";
+                const pct = rated && rated > 0 ? Math.min(100, Math.round((used / rated) * 100)) : null;
+                const healthColor = pct === null ? "#64748b" : pct < 70 ? "#10b981" : pct < 90 ? "#f59e0b" : "#ef4444";
+
+                return (
+                  <tr key={t.tool_id}>
+                    <td className="id" style={{ fontWeight: 700 }}>{t.tool_id}</td>
+                    <td>{t.name}</td>
+                    <td className="muted" style={{ fontSize: 12 }}>{t.type}</td>
+                    <td>
                       <span
                         style={{
                           padding: "2px 8px",
-                          background: "#e8f4f8",
-                          color: "#006680",
+                          background: "#eef2f5",
                           borderRadius: 4,
                           fontSize: 12,
                           fontWeight: 600,
-                          display: "inline-block",
+                          color: "#2c3e50",
                         }}
                       >
-                        {t.vendor}
+                        {t.storage_location || "VSPL store"}
                       </span>
-                    ) : (
-                      <span className="muted" style={{ fontSize: 12 }}>—</span>
-                    )}
-                  </td>
-                  <td className="num" style={{ fontWeight: 600, color: t.unit_price ? "#2c3e50" : "#95a5a6" }}>
-                    {fmtCurrency(t.unit_price)}
-                  </td>
-                  <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#27ae60" : "#95a5a6" }}>
-                    {t.unit_price ? fmtCurrency(t.unit_price * t.owned) : "—"}
-                  </td>
-                  <td className="num">{t.avail}</td>
-                  <td className="num">{t.inuse}</td>
-                  <td className="num" style={{ fontWeight: 700 }}>{t.owned}</td>
-                  <td className="num" style={{ color: t.life ? "#2980b9" : "#95a5a6", fontWeight: 600 }}>
-                    {t.life !== null ? `${t.life}m` : "—"}
-                  </td>
-                  <td>
-                    <span className={"chip " + (t.status === "Available" ? "chip-avail" : t.status === "In Use" ? "chip-inuse" : "chip-wregr")}>
-                      {t.status}
-                    </span>
-                  </td>
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                        {t.vendor ? (
+                          <span
+                            style={{
+                              padding: "2px 8px",
+                              background: "#e8f4f8",
+                              color: "#006680",
+                              borderRadius: 4,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              display: "inline-block",
+                            }}
+                          >
+                            {t.vendor}
+                          </span>
+                        ) : (
+                          <span className="muted" style={{ fontSize: 12 }}>—</span>
+                        )}
+                        <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                          {t.brand && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                background: "#f0fdf4",
+                                color: "#166534",
+                                border: "1px solid #bbf7d0",
+                                padding: "1px 5px",
+                                borderRadius: 3,
+                                fontWeight: 700,
+                              }}
+                            >
+                              Make: {t.brand}
+                            </span>
+                          )}
+                          {t.supplier_code && (
+                            <span style={{ fontSize: 10, color: "#64748b" }}>
+                              Code: {t.supplier_code}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="num" style={{ fontWeight: 600, color: t.unit_price ? "#2c3e50" : "#95a5a6" }}>
+                      {fmtCurrency(t.unit_price)}
+                    </td>
+                    <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#27ae60" : "#95a5a6" }}>
+                      {t.unit_price ? fmtCurrency(t.unit_price * t.owned) : "—"}
+                    </td>
+                    <td className="num">{t.avail}</td>
+                    <td className="num">{t.inuse}</td>
+                    <td className="num" style={{ fontWeight: 700 }}>{t.owned}</td>
+                    <td style={{ minWidth: 170 }}>
+                      {rated ? (
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 11, marginBottom: 3 }}>
+                            <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                              {used} / {rated} {uom}
+                            </span>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: healthColor }}>
+                              {pct}% used
+                            </span>
+                          </div>
+                          {/* Life capacity progress bar */}
+                          <div style={{ width: "100%", height: 5, background: "#e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+                            <div style={{ width: `${pct}%`, height: "100%", background: healthColor, borderRadius: 3 }} />
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 3 }}>
+                            <span style={{ fontSize: 9, color: "#64748b" }}>
+                              Supplier Limit: {rated} {uom}
+                            </span>
+                            {t.max_regrind > 0 && (
+                              <span style={{ fontSize: 9, color: "#7c3aed", fontWeight: 600, background: "#f5f3ff", padding: "1px 4px", borderRadius: 3 }}>
+                                Regrind: ≤{t.max_regrind}x
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : used > 0 ? (
+                        <div>
+                          <span style={{ fontWeight: 600, color: "#2563eb", fontSize: 12 }}>
+                            {used} {uom}
+                          </span>
+                          <div style={{ fontSize: 9, color: "#94a3b8" }}>No supplier limit set</div>
+                        </div>
+                      ) : (
+                        <span className="muted" style={{ fontSize: 12 }}>—</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className={"chip " + (t.status === "Available" ? "chip-avail" : t.status === "In Use" ? "chip-inuse" : "chip-wregr")}>
+                        {t.status}
+                      </span>
+                    </td>
                   {isAdmin && (
                     <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
                       <button
@@ -616,7 +747,8 @@ export default function MasterClient({
                     </td>
                   )}
                 </tr>
-              ))}
+              );
+            })}
               {filtTools.length === 0 && (
                 <tr>
                   <td colSpan={isAdmin ? 13 : 12} style={{ textAlign: "center", padding: 30, color: "#888" }}>
@@ -754,64 +886,159 @@ export default function MasterClient({
       {/* MODAL: Add Tool to Master */}
       {showAddTool && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
-          <div style={{ background: "#fff", padding: 24, borderRadius: 8, width: 440, maxWidth: "90vw" }}>
-            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 14 }}>+ Add Tool to Master</h2>
+          <div style={{ background: "#fff", padding: 24, borderRadius: 8, width: 560, maxWidth: "92vw", maxHeight: "90vh", overflow: "auto" }}>
+            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 14 }}>+ Add Tool to Master Catalog</h2>
             <form onSubmit={handleAddTool}>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool ID *</label>
-                <input required className="input" style={{ width: "100%" }} placeholder="e.g. SC 0800 120 01" value={newToolId} onChange={(e) => setNewToolId(e.target.value)} />
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Name</label>
-                <input className="input" style={{ width: "100%" }} placeholder="e.g. DIA 8 SC Drill" value={newToolName} onChange={(e) => setNewToolName(e.target.value)} />
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Type</label>
-                <input className="input" style={{ width: "100%" }} placeholder="e.g. Solid Carbide, Holder, Insert" value={newToolType} onChange={(e) => setNewToolType(e.target.value)} />
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Permanent Storage Location *</label>
-                <input required className="input" style={{ width: "100%" }} placeholder="e.g. 7-A, 3-C, VSPL store" value={newToolLoc} onChange={(e) => setNewToolLoc(e.target.value)} />
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Vendor / Supplier</label>
-                  <input
-                    list="vendors-datalist"
-                    className="input"
-                    style={{ width: "100%" }}
-                    placeholder="e.g. METCUT, SHAKTI"
-                    value={newToolVendor}
-                    onChange={(e) => setNewToolVendor(e.target.value)}
-                  />
+              {/* Section 1: Tool Identification */}
+              <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 8 }}>1. Tool Identification & Storage</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool ID *</label>
+                    <input required className="input" style={{ width: "100%" }} placeholder="e.g. SC 0800 120 01" value={newToolId} onChange={(e) => setNewToolId(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Name</label>
+                    <input className="input" style={{ width: "100%" }} placeholder="e.g. DIA 8 SC Drill" value={newToolName} onChange={(e) => setNewToolName(e.target.value)} />
+                  </div>
                 </div>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Price (₹ INR)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="input"
-                    style={{ width: "100%" }}
-                    placeholder="e.g. 5000"
-                    value={newToolPrice}
-                    onChange={(e) => setNewToolPrice(e.target.value)}
-                  />
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Type</label>
+                    <input className="input" style={{ width: "100%" }} placeholder="e.g. Solid Carbide, Holder, Insert" value={newToolType} onChange={(e) => setNewToolType(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Permanent Storage Location *</label>
+                    <input required className="input" style={{ width: "100%" }} placeholder="e.g. 7-A, 3-C, VSPL store" value={newToolLoc} onChange={(e) => setNewToolLoc(e.target.value)} />
+                  </div>
                 </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Initial Stock</label>
+
+              {/* Section 2: Supplier Details & Pricing */}
+              <div style={{ background: "#f0fdf4", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #bbf7d0" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: 8 }}>2. Supplier & Manufacturer Details</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Vendor / Supplier Name</label>
+                    <input
+                      list="vendors-datalist"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. METCUT, SHAKTI, SARVA"
+                      value={newToolVendor}
+                      onChange={(e) => setNewToolVendor(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Brand / Manufacturer Make</label>
+                    <input
+                      list="brands-datalist"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. GUHRING, WIDIA, SECO"
+                      value={newToolBrand}
+                      onChange={(e) => setNewToolBrand(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Supplier Item / Catalog Code</label>
+                    <input
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. SUP-86702, ART-4401"
+                      value={newToolSupplierCode}
+                      onChange={(e) => setNewToolSupplierCode(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Purchase Price (₹ INR)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 5000"
+                      value={newToolPrice}
+                      onChange={(e) => setNewToolPrice(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 3: Rated Tool Life & Regrind Capacity */}
+              <div style={{ background: "#eff6ff", padding: "10px 14px", borderRadius: 6, marginBottom: 14, border: "1px solid #bfdbfe" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#1e40af", textTransform: "uppercase", marginBottom: 8 }}>3. Supplier-Rated Tool Life & Regrind Capacity</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Rated Tool Life (Supplier Limit)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 40 (rated cutting capacity)"
+                      value={newToolExpectedLife}
+                      onChange={(e) => setNewToolExpectedLife(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Life Unit of Measure (UOM)</label>
+                    <select
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={newToolLifeUom}
+                      onChange={(e) => setNewToolLifeUom(e.target.value)}
+                    >
+                      <option value="Meters">Meters (m)</option>
+                      <option value="Holes">Holes (Nos)</option>
+                      <option value="Components">Components / Pcs</option>
+                      <option value="Parts">Parts</option>
+                      <option value="Minutes">Minutes</option>
+                    </select>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Cumulative Life Used</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="0"
+                      value={newToolCurrentLife}
+                      onChange={(e) => setNewToolCurrentLife(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Max Regrinds Allowed</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 3"
+                      value={newToolMaxRegrind}
+                      onChange={(e) => setNewToolMaxRegrind(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Initial Opening Stock</label>
                   <input type="number" min="0" className="input" style={{ width: "100%" }} value={newToolQty} onChange={(e) => setNewToolQty(Number(e.target.value))} />
                 </div>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Cumulative Life (m)</label>
-                  <input type="number" step="0.01" className="input" style={{ width: "100%" }} placeholder="0" value={newToolLife} onChange={(e) => setNewToolLife(e.target.value)} />
-                </div>
               </div>
+
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button type="button" onClick={() => setShowAddTool(false)} style={{ padding: "8px 14px", borderRadius: 6, border: "1px solid #ccc", background: "#f0f4f8", cursor: "pointer" }}>Cancel</button>
-                <button type="submit" disabled={busy} style={{ padding: "8px 16px", borderRadius: 6, border: "none", background: "#1e4e5c", color: "#fff", fontWeight: 700, cursor: "pointer" }}>Save Tool</button>
+                <button type="submit" disabled={busy} style={{ padding: "8px 16px", borderRadius: 6, border: "none", background: "#1e4e5c", color: "#fff", fontWeight: 700, cursor: "pointer" }}>Save Tool to Master</button>
               </div>
             </form>
           </div>
@@ -821,55 +1048,148 @@ export default function MasterClient({
       {/* MODAL: Edit Tool */}
       {showEditTool && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
-          <div style={{ background: "#fff", padding: 24, borderRadius: 8, width: 440, maxWidth: "90vw" }}>
-            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>Edit Master Tool</h2>
-            <div style={{ fontSize: 13, color: "#1e4e5c", fontWeight: 700, marginBottom: 14 }}>{showEditTool.tool_id}</div>
+          <div style={{ background: "#fff", padding: 24, borderRadius: 8, width: 560, maxWidth: "92vw", maxHeight: "90vh", overflow: "auto" }}>
+            <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>Edit Master Tool & Supplier Details</h2>
+            <div style={{ fontSize: 13, color: "#1e4e5c", fontWeight: 700, marginBottom: 14 }}>Tool ID: {showEditTool.tool_id}</div>
             <form onSubmit={handleEditTool}>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Name</label>
-                <input className="input" style={{ width: "100%" }} value={editName} onChange={(e) => setEditName(e.target.value)} />
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Type</label>
-                <input className="input" style={{ width: "100%" }} value={editType} onChange={(e) => setEditType(e.target.value)} />
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Permanent Storage Location</label>
-                <input className="input" style={{ width: "100%" }} value={editLoc} onChange={(e) => setEditLoc(e.target.value)} />
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Vendor / Supplier</label>
-                  <input
-                    list="vendors-datalist"
-                    className="input"
-                    style={{ width: "100%" }}
-                    placeholder="e.g. METCUT, SHAKTI"
-                    value={editVendor}
-                    onChange={(e) => setEditVendor(e.target.value)}
-                  />
+              {/* Section 1: Identification */}
+              <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 8 }}>1. Tool Identification & Location</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Name</label>
+                    <input className="input" style={{ width: "100%" }} value={editName} onChange={(e) => setEditName(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Type</label>
+                    <input className="input" style={{ width: "100%" }} value={editType} onChange={(e) => setEditType(e.target.value)} />
+                  </div>
                 </div>
                 <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Price (₹ INR)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="input"
-                    style={{ width: "100%" }}
-                    placeholder="e.g. 5000"
-                    value={editPrice}
-                    onChange={(e) => setEditPrice(e.target.value)}
-                  />
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Permanent Storage Location</label>
+                  <input className="input" style={{ width: "100%" }} value={editLoc} onChange={(e) => setEditLoc(e.target.value)} />
                 </div>
               </div>
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Cumulative Tool Life (m)</label>
-                <input type="number" step="0.01" className="input" style={{ width: "100%" }} value={editLife} onChange={(e) => setEditLife(e.target.value)} />
+
+              {/* Section 2: Supplier Details & Pricing */}
+              <div style={{ background: "#f0fdf4", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #bbf7d0" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#166534", textTransform: "uppercase", marginBottom: 8 }}>2. Supplier & Manufacturer Details</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Vendor / Supplier Name</label>
+                    <input
+                      list="vendors-datalist"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. METCUT, SHAKTI, SARVA"
+                      value={editVendor}
+                      onChange={(e) => setEditVendor(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Brand / Make</label>
+                    <input
+                      list="brands-datalist"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. GUHRING, WIDIA, SECO"
+                      value={editBrand}
+                      onChange={(e) => setEditBrand(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Supplier Item / Catalog Code</label>
+                    <input
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. SUP-86702"
+                      value={editSupplierCode}
+                      onChange={(e) => setEditSupplierCode(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Purchase Price (₹ INR)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 5000"
+                      value={editPrice}
+                      onChange={(e) => setEditPrice(e.target.value)}
+                    />
+                  </div>
+                </div>
               </div>
+
+              {/* Section 3: Tool Life & Regrind Capacity */}
+              <div style={{ background: "#eff6ff", padding: "10px 14px", borderRadius: 6, marginBottom: 14, border: "1px solid #bfdbfe" }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "#1e40af", textTransform: "uppercase", marginBottom: 8 }}>3. Supplier-Rated Tool Life & Regrind Capacity</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Rated Tool Life (Supplier Limit)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 40"
+                      value={editExpectedLife}
+                      onChange={(e) => setEditExpectedLife(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Life Unit of Measure (UOM)</label>
+                    <select
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={editLifeUom}
+                      onChange={(e) => setEditLifeUom(e.target.value)}
+                    >
+                      <option value="Meters">Meters (m)</option>
+                      <option value="Holes">Holes (Nos)</option>
+                      <option value="Components">Components / Pcs</option>
+                      <option value="Parts">Parts</option>
+                      <option value="Minutes">Minutes</option>
+                    </select>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Cumulative Life Used</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={editCurrentLife}
+                      onChange={(e) => setEditCurrentLife(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Max Regrinds Allowed</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={editMaxRegrind}
+                      onChange={(e) => setEditMaxRegrind(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button type="button" onClick={() => setShowEditTool(null)} style={{ padding: "8px 14px", borderRadius: 6, border: "1px solid #ccc", background: "#f0f4f8", cursor: "pointer" }}>Cancel</button>
-                <button type="submit" disabled={busy} style={{ padding: "8px 16px", borderRadius: 6, border: "none", background: "#1e4e5c", color: "#fff", fontWeight: 700, cursor: "pointer" }}>Update Master</button>
+                <button type="submit" disabled={busy} style={{ padding: "8px 16px", borderRadius: 6, border: "none", background: "#1e4e5c", color: "#fff", fontWeight: 700, cursor: "pointer" }}>Update Master Record</button>
               </div>
             </form>
           </div>
@@ -983,6 +1303,13 @@ export default function MasterClient({
       <datalist id="vendors-datalist">
         {allVendors.map((v) => (
           <option key={v} value={v} />
+        ))}
+      </datalist>
+
+      {/* Global Datalist for Brands/Makes */}
+      <datalist id="brands-datalist">
+        {allBrands.map((b) => (
+          <option key={b} value={b} />
         ))}
       </datalist>
     </div>

@@ -25,11 +25,23 @@ export async function POST(req: Request) {
     const type = String(body.type || "Solid Carbide").trim();
     const loc = String(body.loc || "VSPL store").trim();
     const vendor = String(body.vendor || "").trim();
+    const brand = String(body.brand || "").trim();
+    const supplier_code = String(body.supplier_code || "").trim();
     const unit_price = body.unit_price !== undefined && body.unit_price !== null && body.unit_price !== ""
       ? Number(body.unit_price)
       : null;
+    const expected_life = body.expected_life !== undefined && body.expected_life !== null && body.expected_life !== ""
+      ? Number(body.expected_life)
+      : null;
+    const life_uom = String(body.life_uom || "Meters").trim();
+    const current_life = body.current_life !== undefined && body.current_life !== null && body.current_life !== ""
+      ? Number(body.current_life)
+      : (body.life ? Number(body.life) : 0);
+    const max_regrind = body.max_regrind !== undefined && body.max_regrind !== null && body.max_regrind !== ""
+      ? Math.max(0, parseInt(body.max_regrind, 10))
+      : 0;
     const avail = Math.max(0, Number(body.avail) || 0);
-    const life = body.life ? Number(body.life) : null;
+    const life = current_life > 0 ? current_life : (body.life ? Number(body.life) : null);
 
     if (!tool_id) {
       return NextResponse.json({ error: "Tool ID is required." }, { status: 400 });
@@ -44,9 +56,16 @@ export async function POST(req: Request) {
     // Insert into tool_master and tool_inventory
     await query("BEGIN");
     await query(`
-      INSERT INTO tool_master (tool_id, name, type, storage_location, vendor, unit_price, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
-    `, [tool_id, name, type, loc, vendor, unit_price]);
+      INSERT INTO tool_master (
+        tool_id, name, type, storage_location, vendor, brand, supplier_code,
+        unit_price, expected_life, life_uom, current_life, max_regrind,
+        created_at, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+    `, [
+      tool_id, name, type, loc, vendor, brand, supplier_code,
+      unit_price, expected_life, life_uom, current_life, max_regrind
+    ]);
 
     await query(`
       INSERT INTO tool_inventory (
@@ -90,13 +109,27 @@ export async function PATCH(req: Request) {
     const type = String(body.type || "").trim();
     const loc = String(body.loc || "").trim();
     const vendor = body.vendor !== undefined ? String(body.vendor).trim() : undefined;
+    const brand = body.brand !== undefined ? String(body.brand).trim() : undefined;
+    const supplier_code = body.supplier_code !== undefined ? String(body.supplier_code).trim() : undefined;
     const unit_price = body.unit_price !== undefined 
       ? (body.unit_price !== null && body.unit_price !== "" ? Number(body.unit_price) : null) 
+      : undefined;
+    const expected_life = body.expected_life !== undefined
+      ? (body.expected_life !== null && body.expected_life !== "" ? Number(body.expected_life) : null)
+      : undefined;
+    const life_uom = body.life_uom !== undefined ? String(body.life_uom).trim() : undefined;
+    const current_life = body.current_life !== undefined
+      ? (body.current_life !== null && body.current_life !== "" ? Number(body.current_life) : 0)
+      : undefined;
+    const max_regrind = body.max_regrind !== undefined
+      ? (body.max_regrind !== null && body.max_regrind !== "" ? Math.max(0, parseInt(body.max_regrind, 10)) : 0)
       : undefined;
     const avail = body.avail !== undefined ? Math.max(0, Number(body.avail)) : null;
     const inuse = body.inuse !== undefined ? Math.max(0, Number(body.inuse)) : null;
     const wregr = body.wregr !== undefined ? Math.max(0, Number(body.wregr)) : null;
-    const life = body.life !== undefined ? (body.life ? Number(body.life) : null) : undefined;
+    const life = body.life !== undefined
+      ? (body.life ? Number(body.life) : null)
+      : (current_life !== undefined ? current_life : undefined);
     const status = body.status ? String(body.status).trim() : null;
 
     await query("BEGIN");
@@ -109,13 +142,25 @@ export async function PATCH(req: Request) {
         type = COALESCE(NULLIF($3, ''), type),
         storage_location = COALESCE(NULLIF($4, ''), storage_location),
         vendor = CASE WHEN $5::boolean THEN $6 ELSE vendor END,
-        unit_price = CASE WHEN $7::boolean THEN $8::numeric ELSE unit_price END,
+        brand = CASE WHEN $7::boolean THEN $8 ELSE brand END,
+        supplier_code = CASE WHEN $9::boolean THEN $10 ELSE supplier_code END,
+        unit_price = CASE WHEN $11::boolean THEN $12::numeric ELSE unit_price END,
+        expected_life = CASE WHEN $13::boolean THEN $14::numeric ELSE expected_life END,
+        life_uom = CASE WHEN $15::boolean THEN $16 ELSE life_uom END,
+        current_life = CASE WHEN $17::boolean THEN $18::numeric ELSE current_life END,
+        max_regrind = CASE WHEN $19::boolean THEN $20::integer ELSE max_regrind END,
         updated_at = NOW()
       WHERE tool_id = $1
     `, [
       tool_id, name, type, loc,
       vendor !== undefined, vendor ?? '',
-      unit_price !== undefined, unit_price ?? null
+      brand !== undefined, brand ?? '',
+      supplier_code !== undefined, supplier_code ?? '',
+      unit_price !== undefined, unit_price ?? null,
+      expected_life !== undefined, expected_life ?? null,
+      life_uom !== undefined, life_uom ?? 'Meters',
+      current_life !== undefined, current_life ?? 0,
+      max_regrind !== undefined, max_regrind ?? 0
     ]);
 
     // Update inventory

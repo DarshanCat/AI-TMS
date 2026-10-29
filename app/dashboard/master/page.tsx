@@ -10,7 +10,13 @@ export interface MasterToolRow {
   type: string;
   storage_location: string;
   vendor: string;
+  brand: string;
+  supplier_code: string;
   unit_price: number | null;
+  expected_life: number | null;
+  life_uom: string;
+  current_life: number | null;
+  max_regrind: number;
   status: string;
   avail: number;
   inuse: number;
@@ -45,7 +51,7 @@ export default async function MasterPage() {
   const user = await getCurrentUser();
   const isAdmin = user?.role === "admin";
 
-  // 1. Fetch active master tools (permanent storage location, vendor & pricing)
+  // 1. Fetch active master tools (permanent storage location, supplier & life ratings)
   const masterTools = await query<MasterToolRow>(`
     SELECT
       m.tool_id,
@@ -53,7 +59,13 @@ export default async function MasterPage() {
       m.type,
       m.storage_location,
       COALESCE(m.vendor, '') AS vendor,
+      COALESCE(m.brand, '') AS brand,
+      COALESCE(m.supplier_code, '') AS supplier_code,
       m.unit_price,
+      m.expected_life,
+      COALESCE(m.life_uom, 'Meters') AS life_uom,
+      COALESCE(m.current_life, 0) AS current_life,
+      COALESCE(m.max_regrind, 0) AS max_regrind,
       COALESCE(i.status, 'Available') AS status,
       COALESCE(i.avail, 0) AS avail,
       COALESCE(i.inuse, 0) AS inuse,
@@ -65,7 +77,7 @@ export default async function MasterPage() {
     ORDER BY m.tool_id ASC
   `);
 
-  // 1b. Fetch distinct vendors for suggestions
+  // 1b. Fetch distinct vendors and brands for suggestions
   const vendorRows = await query<{ vendor: string }>(`
     SELECT DISTINCT vendor
     FROM tool_master
@@ -73,6 +85,14 @@ export default async function MasterPage() {
     ORDER BY vendor ASC
   `);
   const vendorList = vendorRows.map((r) => r.vendor);
+
+  const brandRows = await query<{ brand: string }>(`
+    SELECT DISTINCT brand
+    FROM tool_master
+    WHERE brand IS NOT NULL AND brand <> ''
+    ORDER BY brand ASC
+  `);
+  const brandList = brandRows.map((r) => r.brand);
 
   // 2. Fetch Sent to Regrinding log
   const regrindLogs = await query<RegrindRow>(`
@@ -94,6 +114,7 @@ export default async function MasterPage() {
       initialRegrind={regrindLogs}
       initialScrap={scrapLogs}
       vendorSuggestions={vendorList}
+      brandSuggestions={brandList}
       isAdmin={isAdmin}
     />
   );
