@@ -101,8 +101,21 @@ export async function PATCH(req: Request) {
 
     const body = await req.json();
     const tool_id = String(body.tool_id || "").trim();
+    const new_tool_id = body.new_tool_id ? String(body.new_tool_id).trim() : tool_id;
     if (!tool_id) {
       return NextResponse.json({ error: "Tool ID is required." }, { status: 400 });
+    }
+    if (!new_tool_id) {
+      return NextResponse.json({ error: "New Tool ID cannot be empty." }, { status: 400 });
+    }
+
+    const isRenaming = new_tool_id.toUpperCase() !== tool_id.toUpperCase();
+
+    if (isRenaming) {
+      const conflict = await queryOne("SELECT tool_id FROM tool_master WHERE UPPER(tool_id) = UPPER($1)", [new_tool_id]);
+      if (conflict) {
+        return NextResponse.json({ error: `Cannot rename: Tool ID "${new_tool_id}" already exists.` }, { status: 409 });
+      }
     }
 
     const name = String(body.name || "").trim();
@@ -134,25 +147,26 @@ export async function PATCH(req: Request) {
 
     await query("BEGIN");
 
-    // Update master
+    // Update master (cascades to tool_inventory and tool_ledger automatically)
     await query(`
       UPDATE tool_master
       SET
-        name = COALESCE(NULLIF($2, ''), name),
-        type = COALESCE(NULLIF($3, ''), type),
-        storage_location = COALESCE(NULLIF($4, ''), storage_location),
-        vendor = CASE WHEN $5::boolean THEN $6 ELSE vendor END,
-        brand = CASE WHEN $7::boolean THEN $8 ELSE brand END,
-        supplier_code = CASE WHEN $9::boolean THEN $10 ELSE supplier_code END,
-        unit_price = CASE WHEN $11::boolean THEN $12::numeric ELSE unit_price END,
-        expected_life = CASE WHEN $13::boolean THEN $14::numeric ELSE expected_life END,
-        life_uom = CASE WHEN $15::boolean THEN $16 ELSE life_uom END,
-        current_life = CASE WHEN $17::boolean THEN $18::numeric ELSE current_life END,
-        max_regrind = CASE WHEN $19::boolean THEN $20::integer ELSE max_regrind END,
+        tool_id = $2,
+        name = COALESCE(NULLIF($3, ''), name),
+        type = COALESCE(NULLIF($4, ''), type),
+        storage_location = COALESCE(NULLIF($5, ''), storage_location),
+        vendor = CASE WHEN $6::boolean THEN $7 ELSE vendor END,
+        brand = CASE WHEN $8::boolean THEN $9 ELSE brand END,
+        supplier_code = CASE WHEN $10::boolean THEN $11 ELSE supplier_code END,
+        unit_price = CASE WHEN $12::boolean THEN $13::numeric ELSE unit_price END,
+        expected_life = CASE WHEN $14::boolean THEN $15::numeric ELSE expected_life END,
+        life_uom = CASE WHEN $16::boolean THEN $17 ELSE life_uom END,
+        current_life = CASE WHEN $18::boolean THEN $19::numeric ELSE current_life END,
+        max_regrind = CASE WHEN $20::boolean THEN $21::integer ELSE max_regrind END,
         updated_at = NOW()
       WHERE tool_id = $1
     `, [
-      tool_id, name, type, loc,
+      tool_id, new_tool_id, name, type, loc,
       vendor !== undefined, vendor ?? '',
       brand !== undefined, brand ?? '',
       supplier_code !== undefined, supplier_code ?? '',
@@ -163,10 +177,16 @@ export async function PATCH(req: Request) {
       max_regrind !== undefined, max_regrind ?? 0
     ]);
 
-    // Update inventory
+    // If renamed, also update audit logs where FK isn't strict
+    if (isRenaming) {
+      await query("UPDATE regrind_dispatch_log SET tool_id = $1 WHERE tool_id = $2", [new_tool_id, tool_id]);
+      await query("UPDATE scrap_history_log SET tool_id = $1 WHERE tool_id = $2", [new_tool_id, tool_id]);
+    }
+
+    // Update inventory (now keyed by new_tool_id thanks to cascade)
     const currentInv = await queryOne<{
       avail: number; inuse: number; wregr: number; atregr: number; wscrap: number; scrap: number;
-    }>("SELECT avail, inuse, wregr, atregr, wscrap, scrap FROM tool_inventory WHERE tool_id = $1", [tool_id]);
+    }>("SELECT avail, inuse, wregr, atregr, wscrap, scrap FROM tool_inventory WHERE tool_id = $1", [new_tool_id]);
 
     if (!currentInv) {
       await query("ROLLBACK");
@@ -194,14 +214,21 @@ export async function PATCH(req: Request) {
         updated_at = NOW()
       WHERE tool_id = $1
     `, [
-      tool_id, name, type, loc,
+      new_tool_id, name, type, loc,
       newAvail, newInuse, newWregr, newOwned, newStatus,
       life !== undefined, life ?? null
     ]);
 
     await query("COMMIT");
 
-    return NextResponse.json({ ok: true, message: `Tool ${tool_id} updated successfully.` });
+    return NextResponse.json({
+      ok: true,
+      tool_id: new_tool_id,
+      old_tool_id: tool_id,
+      message: isRenaming
+        ? `Tool ID renamed from "${tool_id}" to "${new_tool_id}" and updated successfully.`
+        : `Tool ${tool_id} updated successfully.`
+    });
   } catch (err: any) {
     await query("ROLLBACK").catch(() => {});
     console.error("Edit tool error:", err);

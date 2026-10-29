@@ -50,6 +50,7 @@ export default function MasterClient({
   const [newToolQty, setNewToolQty] = useState(1);
 
   // Edit Tool Form
+  const [editToolId, setEditToolId] = useState("");
   const [editName, setEditName] = useState("");
   const [editType, setEditType] = useState("");
   const [editLoc, setEditLoc] = useState("");
@@ -224,6 +225,7 @@ export default function MasterClient({
 
   function openEdit(t: MasterToolRow) {
     setShowEditTool(t);
+    setEditToolId(t.tool_id);
     setEditName(t.name);
     setEditType(t.type);
     setEditLoc(t.storage_location);
@@ -240,6 +242,11 @@ export default function MasterClient({
   async function handleEditTool(e: React.FormEvent) {
     e.preventDefault();
     if (!showEditTool) return;
+    const cleanNewId = editToolId.trim();
+    if (!cleanNewId) {
+      setMsg({ ok: false, text: "Tool ID cannot be empty." });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -250,6 +257,7 @@ export default function MasterClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tool_id: showEditTool.tool_id,
+          new_tool_id: cleanNewId,
           name: editName.trim(),
           type: editType.trim(),
           loc: editLoc.trim(),
@@ -267,11 +275,14 @@ export default function MasterClient({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to update tool");
 
+      const finalId = data.tool_id || cleanNewId;
+
       setTools((prev) =>
         prev.map((t) =>
           t.tool_id === showEditTool.tool_id
             ? {
                 ...t,
+                tool_id: finalId,
                 name: editName.trim(),
                 type: editType.trim(),
                 storage_location: editLoc.trim(),
@@ -288,8 +299,22 @@ export default function MasterClient({
             : t
         )
       );
+
+      // If ID changed, also sync regrind and scrap tables in state
+      if (finalId !== showEditTool.tool_id) {
+        setRegrind((prev) =>
+          prev.map((r) => (r.tool_id === showEditTool.tool_id ? { ...r, tool_id: finalId } : r))
+        );
+        setScrap((prev) =>
+          prev.map((s) => (s.tool_id === showEditTool.tool_id ? { ...s, tool_id: finalId } : s))
+        );
+      }
+
       setShowEditTool(null);
-      setMsg({ ok: true, text: `Master record for ${showEditTool.tool_id} updated with supplier details and rated tool life.` });
+      setMsg({
+        ok: true,
+        text: data.message || `Tool record updated successfully.`,
+      });
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
     } finally {
@@ -1050,11 +1075,39 @@ export default function MasterClient({
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
           <div style={{ background: "#fff", padding: 24, borderRadius: 8, width: 560, maxWidth: "92vw", maxHeight: "90vh", overflow: "auto" }}>
             <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>Edit Master Tool & Supplier Details</h2>
-            <div style={{ fontSize: 13, color: "#1e4e5c", fontWeight: 700, marginBottom: 14 }}>Tool ID: {showEditTool.tool_id}</div>
+            <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>
+              Currently editing catalog tool: <strong style={{ color: "#1e4e5c" }}>{showEditTool.tool_id}</strong>
+            </div>
             <form onSubmit={handleEditTool}>
               {/* Section 1: Identification */}
               <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #e2e8f0" }}>
                 <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 8 }}>1. Tool Identification & Location</div>
+                
+                <div style={{ marginBottom: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                    <span>Tool ID *</span>
+                    {editToolId.trim() !== showEditTool.tool_id && (
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "#d97706" }}>
+                        ⚠️ Will rename across master, inventory & history
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    required
+                    className="input"
+                    style={{
+                      width: "100%",
+                      fontWeight: 700,
+                      fontFamily: "monospace",
+                      background: editToolId.trim() !== showEditTool.tool_id ? "#fef3c7" : undefined,
+                      borderColor: editToolId.trim() !== showEditTool.tool_id ? "#f59e0b" : undefined,
+                    }}
+                    value={editToolId}
+                    onChange={(e) => setEditToolId(e.target.value)}
+                    placeholder="e.g. BD 0700 100 01"
+                  />
+                </div>
+
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool Name</label>

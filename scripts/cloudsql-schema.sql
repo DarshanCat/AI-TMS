@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS tool_master (
 
 -- 2. Tool Inventory Table (Live State Counters)
 CREATE TABLE IF NOT EXISTS tool_inventory (
-    tool_id TEXT PRIMARY KEY REFERENCES tool_master(tool_id) ON DELETE CASCADE,
+    tool_id TEXT PRIMARY KEY REFERENCES tool_master(tool_id) ON UPDATE CASCADE ON DELETE CASCADE,
     name TEXT NOT NULL,
     type TEXT DEFAULT '',
     status TEXT DEFAULT 'Available',
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS tool_inventory (
 CREATE TABLE IF NOT EXISTS tool_ledger (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    tool_id TEXT NOT NULL REFERENCES tool_master(tool_id) ON DELETE RESTRICT,
+    tool_id TEXT NOT NULL REFERENCES tool_master(tool_id) ON UPDATE CASCADE ON DELETE RESTRICT,
     txn_type TEXT NOT NULL,
     qty INTEGER NOT NULL,
     person TEXT DEFAULT '',
