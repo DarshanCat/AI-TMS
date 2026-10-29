@@ -74,7 +74,7 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
       const row = initRow(active);
       row.tool_id = toolId;
       row.qty = String(qty);
-      row.recordedLife = recordedLife ?? null;
+      row.recordedLife = recordedLife !== undefined && recordedLife !== null ? Number(recordedLife) : null;
       return [...base, row];
     });
     setHeader((h) => ({
@@ -314,7 +314,7 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                           placeholder={isNewTool ? "type the ID your team decided" : "e.g. SC 0680 035 01"}
                           allowNew={isNewTool}
                           onResolved={(m) => setRows((rs) => rs.map((row, j) =>
-                            j === i ? { ...row, resolvedName: m?.name ?? undefined, recordedLife: m?.life ?? null } : row))}
+                            j === i ? { ...row, resolvedName: m?.name ?? undefined, recordedLife: m?.life !== undefined && m?.life !== null ? Number(m.life) : null } : row))}
                         />
                       </td>
                       {!isInward && (
@@ -359,7 +359,7 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                           );
                         }
                         if (f.maps === "life" && active.key === "return") {
-                          const currentLife = r.recordedLife !== undefined && r.recordedLife !== null ? r.recordedLife : 0;
+                          const currentLife = Number(r.recordedLife) || 0;
                           const runVal = Number(r.vals[f.key]) || 0;
                           const newCumulative = runVal > 0 ? (currentLife + runVal).toFixed(2) : null;
                           return (
