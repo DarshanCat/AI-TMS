@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 
 export interface Row {
   tool_id: string;
@@ -69,6 +70,52 @@ export default function InventoryTable({
     () => ["All", ...Array.from(new Set(rows.map((r) => r.status))).sort()],
     [rows],
   );
+
+  function exportInventoryExcel() {
+    const data = view.map((r) => ({
+      "Tool ID": r.tool_id,
+      "Tool Name": r.name ?? "",
+      "Type / Category": r.type ?? "",
+      "Status": r.status,
+      "Location": r.loc ?? "",
+      "Available (Store)": r.avail,
+      "In Use (Shop Floor)": r.inuse,
+      "Waiting Regrind": r.wregr,
+      "At Regrind Vendor": r.atregr,
+      "Waiting Scrap": r.wscrap,
+      "Scrapped": r.scrap,
+      "Total Owned": r.owned,
+      "Tool Life": r.life ?? "—",
+    }));
+
+    const inUseOnly = data.filter((r) => r["In Use (Shop Floor)"] > 0);
+    const availOnly = data.filter((r) => r["Available (Store)"] > 0);
+
+    const wb = XLSX.utils.book_new();
+
+    // Summary Sheet
+    const totalAvail = view.reduce((s, r) => s + (r.avail || 0), 0);
+    const totalInUse = view.reduce((s, r) => s + (r.inuse || 0), 0);
+    const totalRegr = view.reduce((s, r) => s + ((r.wregr || 0) + (r.atregr || 0)), 0);
+    const totalScrap = view.reduce((s, r) => s + (r.scrap || 0), 0);
+    const totalStock = view.reduce((s, r) => s + (r.owned || 0), 0);
+
+    const summary = [
+      { Metric: "Total Filtered Tools", Count: view.length },
+      { Metric: "Total Available in Store (Ready)", Count: totalAvail },
+      { Metric: "Total In Use (Shop Floor)", Count: totalInUse },
+      { Metric: "Total in Regrind Loop", Count: totalRegr },
+      { Metric: "Total Scrapped Quantity", Count: totalScrap },
+      { Metric: "Total Stock Owned", Count: totalStock },
+      { Metric: "Export Date", Count: new Date().toLocaleDateString() },
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), "Overview");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), "All Inventory");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(inUseOnly), "In Use Tools");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(availOnly), "Available Tools");
+
+    XLSX.writeFile(wb, `AI_TMS_Tool_Inventory_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
 
   const view = useMemo(() => {
     let out = rows;
@@ -249,6 +296,26 @@ export default function InventoryTable({
         </label>
 
         <div className="spacer" />
+
+        <button
+          onClick={exportInventoryExcel}
+          style={{
+            background: "#2e7d32",
+            color: "#fff",
+            border: "none",
+            borderRadius: 6,
+            padding: "7px 14px",
+            fontWeight: 700,
+            fontSize: 12,
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+          }}
+          title="Download full tool inventory and availability report as Excel spreadsheet"
+        >
+          <span>⬇</span> Export Excel (.xlsx)
+        </button>
 
         {isAdmin && (
           <button
