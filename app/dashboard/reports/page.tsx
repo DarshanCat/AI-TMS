@@ -2,6 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import ReportsDashboard, {
   type MasterToolReportRow,
   type IssuedToolReportRow,
+  type MonthlyToolReportRow,
+  type MonthlySummaryKpi,
 } from "./ReportsDashboard";
 
 const TXN_TYPES = ["INWARD", "ISSUE", "RECEIVE", "CHIPOFF", "DISPATCH", "RECEIPT", "SCRAP"] as const;
@@ -17,6 +19,7 @@ interface LedgerRow {
   person: string | null;
   machine: string | null;
   tofrom: string | null;
+  condition: string | null;
   issued_by: string | null;
 }
 
@@ -62,7 +65,7 @@ export default async function ReportsPage() {
   // 2. Fetch Ledger transactions for movement analytics and active issue resolution
   const { data: ledgerData } = await supabase
     .from("tool_ledger")
-    .select("id,ts,tool_id,txn_type,qty,regrind_cost,unit_price,person,machine,tofrom,issued_by")
+    .select("id,ts,tool_id,txn_type,qty,regrind_cost,unit_price,person,machine,tofrom,condition,issued_by")
     .order("id", { ascending: false })
     .limit(5000);
 
@@ -120,7 +123,103 @@ export default async function ReportsPage() {
       };
     });
 
-  // 5. Analytics computations
+  // 5. Build Monthly Stock & Movement Rows
+  // Group ledger by month and tool_id
+  const monthlyLedger = new Map<string, { issued: number; returned: number; broken: number; regrind: number; inward: number }>();
+  const availableMonthsSet = new Set<string>();
+
+  for (const r of ledgerRows) {
+    if (!r.ts) continue;
+    const m = r.ts.slice(0, 7);
+    availableMonthsSet.add(m);
+    const key = `${m}___${r.tool_id}`;
+    if (!monthlyLedger.has(key)) {
+      monthlyLedger.set(key, { issued: 0, returned: 0, broken: 0, regrind: 0, inward: 0 });
+    }
+    const agg = monthlyLedger.get(key)!;
+    const cond = (r.condition || "").toLowerCase();
+
+    if (r.txn_type === "ISSUE") {
+      agg.issued += r.qty;
+    } else if (r.txn_type === "RECEIVE" || r.txn_type === "RETURN") {
+      agg.returned += r.qty;
+    } else if (r.txn_type === "INWARD") {
+      agg.inward += r.qty;
+    }
+
+    if (r.txn_type === "CHIPOFF" && cond.includes("broken")) {
+      agg.broken += r.qty;
+    } else if (r.txn_type === "DISPATCH" || (r.txn_type === "CHIPOFF" && !cond.includes("broken"))) {
+      agg.regrind += r.qty;
+    }
+  }
+
+  const sortedMonths = Array.from(availableMonthsSet).sort().reverse();
+  const currentMonthKey = sortedMonths[0] || new Date().toISOString().slice(0, 7);
+
+  // Compile monthlyToolRows for all recorded tools
+  const monthlyToolRows: MonthlyToolReportRow[] = [];
+  const monthlySummaries: Record<string, MonthlySummaryKpi> = {};
+
+  for (const m of sortedMonths) {
+    let mIssued = 0;
+    let mReturned = 0;
+    let mBroken = 0;
+    let mRegrind = 0;
+    let mInward = 0;
+
+    for (const inv of inventoryRows) {
+      const key = `${m}___${inv.tool_id}`;
+      const act = monthlyLedger.get(key) || { issued: 0, returned: 0, broken: 0, regrind: 0, inward: 0 };
+
+      // Only include tools that have activity that month OR have non-zero stock
+      if (
+        act.issued > 0 ||
+        act.broken > 0 ||
+        act.regrind > 0 ||
+        act.returned > 0 ||
+        act.inward > 0 ||
+        (inv.inuse ?? 0) > 0 ||
+        (inv.avail ?? 0) > 0
+      ) {
+        monthlyToolRows.push({
+          month: m,
+          tool_id: inv.tool_id,
+          name: inv.name,
+          type: inv.type,
+          avail_store: inv.avail ?? 0,
+          inuse_floor: inv.inuse ?? 0,
+          qty_issued_month: act.issued,
+          qty_returned_month: act.returned,
+          qty_broken_month: act.broken,
+          qty_regrind_month: act.regrind,
+          qty_inward_month: act.inward,
+          wregr: inv.wregr ?? 0,
+          scrapped: inv.scrap ?? 0,
+          total_stock: inv.owned ?? 0,
+        });
+      }
+
+      mIssued += act.issued;
+      mReturned += act.returned;
+      mBroken += act.broken;
+      mRegrind += act.regrind;
+      mInward += act.inward;
+    }
+
+    monthlySummaries[m] = {
+      month: m,
+      total_issued: mIssued,
+      total_returned: mReturned,
+      total_broken: mBroken,
+      total_regrind: mRegrind,
+      total_inward: mInward,
+      total_available: inventoryRows.reduce((s, r) => s + (r.avail || 0), 0),
+      total_in_use: inventoryRows.reduce((s, r) => s + (r.inuse || 0), 0),
+    };
+  }
+
+  // 6. Analytics computations
   const byType = new Map<string, number>();
   for (const t of TXN_TYPES) byType.set(t, 0);
   for (const r of ledgerRows) byType.set(r.txn_type, (byType.get(r.txn_type) ?? 0) + 1);
@@ -141,13 +240,16 @@ export default async function ReportsPage() {
       <div>
         <h1 className="page-title">Reports &amp; Intelligence</h1>
         <p className="page-sub">
-          Comprehensive master tool inventory, tracking where issued tools are placed (machine &amp; subcontractor), and movement analytics with Excel export.
+          Monthly stock audits, master tool inventory, tracking where issued tools are placed (machine &amp; subcontractor), and movement analytics with Excel export.
         </p>
       </div>
 
       <ReportsDashboard
         masterRows={masterRows}
         issuedRows={issuedRows}
+        monthlyToolRows={monthlyToolRows}
+        monthlySummaries={monthlySummaries}
+        monthsList={sortedMonths}
         totalTransactions={ledgerRows.length}
         topIssued={topIssued}
         typeBreakdown={typeBreakdown}
