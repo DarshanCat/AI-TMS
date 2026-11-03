@@ -41,6 +41,7 @@ const VIEWER_NAV: [string, string][] = [
 
 const OPERATOR_NAV: [string, string][] = [
   ["Tool Entries (Issue/Inward/Scrap)", "/dashboard/inbox"],
+  ["Daily Register", "/dashboard/daily"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Desk Lookup", "/dashboard/tool-desk"],
   ["In Use Tools", "/dashboard/prepare"],
