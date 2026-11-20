@@ -41,8 +41,7 @@ export default function RegisterPage() {
         t: "Account request submitted! Your account is pending administrator approval. Please contact the administrator (data.analyst@vijayspheroidals.com) to grant you access.",
       });
     } else {
-      router.push("/dashboard");
-      router.refresh();
+      window.location.href = "/dashboard";
     }
   }
 
