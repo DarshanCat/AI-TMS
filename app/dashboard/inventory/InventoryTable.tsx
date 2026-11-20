@@ -16,6 +16,8 @@ export interface Row {
   scrap: number;
   owned: number;
   life: number | null;
+  expected_life?: number | null;
+  life_uom?: string | null;
 }
 
 const CHIP: Record<string, string> = {
@@ -356,7 +358,7 @@ export default function InventoryTable({
               <th className="right">In use</th>
               <th className="right">W.Regr</th>
               <th className="right">Owned</th>
-              <th className="right">Life</th>
+              <th className="right">Life (Used / Rated)</th>
               {isAdmin && <th style={{ textAlign: "right" }}>Actions</th>}
             </tr>
           </thead>
@@ -378,7 +380,15 @@ export default function InventoryTable({
                 <td className="num">{r.inuse}</td>
                 <td className="num">{r.wregr}</td>
                 <td className="num">{r.owned}</td>
-                <td className="num">{r.life ?? "—"}</td>
+                <td className="num">
+                  {r.expected_life && Number(r.expected_life) > 0 ? (
+                    <span title={`Used: ${r.life ?? 0}m, Vendor Rated: ${r.expected_life}m`}>
+                      <b>{r.life ?? 0}m</b> / <span style={{ color: "#1e40af", fontWeight: 700 }}>{r.expected_life}m</span>
+                    </span>
+                  ) : (
+                    r.life ? `${r.life}m` : "—"
+                  )}
+                </td>
                 {isAdmin && (
                   <td style={{ textAlign: "right" }}>
                     <div style={{ display: "inline-flex", gap: 6 }}>

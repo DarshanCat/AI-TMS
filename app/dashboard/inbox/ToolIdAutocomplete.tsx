@@ -9,6 +9,8 @@ export interface ToolMatch {
   type: string | null;
   status: string;
   life?: number | null;
+  expected_life?: number | null;
+  life_uom?: string | null;
 }
 
 const STATUS_CHIP: Record<string, string> = {
@@ -57,7 +59,7 @@ export default function ToolIdAutocomplete({
       const supabase = createClient();
       const { data } = await supabase
         .from("tool_inventory")
-        .select("tool_id,name,type,status,life")
+        .select("tool_id,name,type,status,life,expected_life,life_uom")
         .ilike("tool_id", `%${q}%`)
         .order("tool_id", { ascending: true })
         .limit(30);
@@ -74,7 +76,7 @@ export default function ToolIdAutocomplete({
         const firstTwo = upperQ.slice(0, 2);
         const { data: broad } = await supabase
           .from("tool_inventory")
-          .select("tool_id,name,type,status,life")
+          .select("tool_id,name,type,status,life,expected_life,life_uom")
           .ilike("tool_id", `${firstTwo}%`)
           .limit(300);
         const scored = ((broad as ToolMatch[]) ?? [])
@@ -173,7 +175,14 @@ export default function ToolIdAutocomplete({
               onMouseDown={(e) => e.preventDefault()}
             >
               <div style={{ minWidth: 0 }}>
-                <div className="id">{m.tool_id}</div>
+                <div className="id" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span>{m.tool_id}</span>
+                  {m.expected_life && Number(m.expected_life) > 0 ? (
+                    <span style={{ fontSize: 10, fontWeight: 700, color: "#1e40af", background: "#dbeafe", padding: "1px 5px", borderRadius: 3 }}>
+                      Rated: {m.expected_life}{m.life_uom === "Meters" ? "m" : " " + (m.life_uom || "m")}
+                    </span>
+                  ) : null}
+                </div>
                 <div className="muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {m.name}
                 </div>

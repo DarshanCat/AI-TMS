@@ -9,6 +9,8 @@ interface InvRow {
   atregr: number;
   wregr: number;
   life: number | null;
+  expected_life?: number | null;
+  life_uom?: string | null;
 }
 
 interface LedgerLite {
@@ -40,7 +42,7 @@ export default async function PreparePage() {
 
   const { data: inv } = await supabase
     .from("tool_inventory")
-    .select("tool_id,name,loc,inuse,atregr,wregr,life")
+    .select("tool_id,name,loc,inuse,atregr,wregr,life,expected_life,life_uom")
     .or("inuse.gt.0,atregr.gt.0,wregr.gt.0")
     .limit(3000);
 
@@ -76,6 +78,8 @@ export default async function PreparePage() {
       issuedBy: e?.issued_by ?? null,
       inuseQty: r.inuse || 1,
       currentLife: r.life ?? null,
+      expectedLife: r.expected_life ? Number(r.expected_life) : null,
+      lifeUom: r.life_uom || "Meters",
     };
   };
 
@@ -90,6 +94,8 @@ export default async function PreparePage() {
     issuedBy: null,
     inuseQty: r.wregr || 1,
     currentLife: r.life ?? null,
+    expectedLife: r.expected_life ? Number(r.expected_life) : null,
+    lifeUom: r.life_uom || "Meters",
   }));
 
   const noData = rows.length === 0;

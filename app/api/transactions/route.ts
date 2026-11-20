@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { query } from "@/lib/db";
 import { runEngine, toolIdBase } from "@/lib/engine";
 import type { Txn, InventoryRow } from "@/types";
 
@@ -108,8 +109,16 @@ export async function POST(req: Request) {
               typecode: txn.newTool.typecode ?? "",
               dia: txn.newTool.dia ?? "",
               length: txn.newTool.length ?? "",
+              expected_life: txn.newTool.expected_life ?? txn.expected_life ?? null,
+              life_uom: txn.newTool.life_uom ?? txn.life_uom ?? "Meters",
+              supplierCode: (txn.newTool as any).supplierCode ?? "",
             }
-          : null,
+          : (txn.type === "INWARD" && txn.expected_life
+            ? {
+                expected_life: txn.expected_life,
+                life_uom: txn.life_uom ?? "Meters",
+              }
+            : null),
         p_part_no: txn.part_no ?? null,
         p_work_order: txn.work_order ?? null,
         p_po_no: txn.po_no ?? null,
@@ -122,6 +131,20 @@ export async function POST(req: Request) {
       if (rpcErr) {
         results.push({ id: toolId, ok: false, errors: [`Transaction failed: ${rpcErr.message}`], warnings: res.warnings, rowKey: txn.rowKey });
       } else {
+        if (txn.type === "INWARD" && txn.expected_life && Number(txn.expected_life) > 0) {
+          try {
+            await query(
+              "UPDATE tool_master SET expected_life = $1, life_uom = COALESCE($2, life_uom), updated_at = NOW() WHERE tool_id = $3",
+              [Number(txn.expected_life), txn.life_uom || "Meters", toolId]
+            );
+            await query(
+              "UPDATE tool_inventory SET expected_life = $1, life_uom = COALESCE($2, life_uom), updated_at = NOW() WHERE tool_id = $3",
+              [Number(txn.expected_life), txn.life_uom || "Meters", toolId]
+            );
+          } catch (updateErr) {
+            console.error("Error updating expected_life for inward tool:", updateErr);
+          }
+        }
         results.push({
           id: toolId,
           ok: true,

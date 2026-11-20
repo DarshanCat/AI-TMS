@@ -33,6 +33,7 @@ export const LOGS: LogSpec[] = [
       { key: "namecode", label: "Name/Code (non-dimensioned)", type: "text", scope: "row", placeholder: "e.g. M8x1.25" },
       { key: "name", label: "Tool Name (required if new)", type: "text", scope: "row" },
       { key: "class", label: "Class / Tool Type", type: "text", scope: "row" },
+      { key: "expected_life", label: "Vendor Tool Life (m)", type: "number", scope: "row", placeholder: "e.g. 60" },
       { key: "supplier", label: "Supplier Name", type: "text", scope: "header", maps: "tofrom" },
       { key: "supcode", label: "Supplier Code", type: "text", scope: "header" },
       { key: "po", label: "PO No", type: "text", scope: "header" },

@@ -18,7 +18,9 @@ export interface UserRow {
 export default async function UsersPage() {
   const currentUser = await getCurrentUser();
   if (!currentUser) redirect("/login");
-  if (currentUser.role !== "admin" && currentUser.role !== "viewer") {
+  const isSuperAdmin = currentUser.role === "super_admin";
+  const isAdmin = currentUser.role === "admin" || isSuperAdmin;
+  if (!isAdmin && currentUser.role !== "viewer") {
     redirect("/dashboard/inbox"); // Operators cannot access user administration
   }
   const isReadOnly = currentUser.role === "viewer";
@@ -50,7 +52,9 @@ export default async function UsersPage() {
       <UsersClient
         initialUsers={users}
         currentAdminEmail={currentUser.email}
+        currentUserRole={currentUser.role}
         isReadOnly={isReadOnly}
+        isSuperAdmin={isSuperAdmin}
       />
     </div>
   );

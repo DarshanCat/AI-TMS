@@ -12,13 +12,15 @@ interface PendingTool {
   ts: string | null;
   inuse: number;
   life: number | null;
+  expected_life: number | null;
+  life_uom: string | null;
 }
 
 export default function PendingReturns({
   onAdd,
   refreshKey,
 }: {
-  onAdd: (toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null) => void;
+  onAdd: (toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null, expectedLife?: number | null) => void;
   refreshKey: number;
 }) {
   const [tools, setTools] = useState<PendingTool[]>([]);
@@ -34,7 +36,7 @@ export default function PendingReturns({
         const supabase = createClient();
         const { data: inv } = await supabase
           .from("tool_inventory")
-          .select("tool_id,name,inuse,loc,life")
+          .select("tool_id,name,inuse,loc,life,expected_life,life_uom")
           .gt("inuse", 0)
           .order("tool_id", { ascending: true })
           .limit(500);
@@ -78,6 +80,8 @@ export default function PendingReturns({
             ts: issue?.ts ?? null,
             inuse: t.inuse,
             life: t.life !== undefined && t.life !== null ? Number(t.life) : null,
+            expected_life: t.expected_life !== undefined && t.expected_life !== null ? Number(t.expected_life) : null,
+            life_uom: t.life_uom ?? "Meters",
           };
         });
 
@@ -178,14 +182,19 @@ export default function PendingReturns({
                       <td>{t.person ?? "—"}</td>
                       <td className="muted">{dateStr}</td>
                       <td className="num" style={{ fontWeight: 600, color: t.life ? "#2980b9" : "#888" }}>
-                        {t.life !== null && t.life !== undefined ? `${t.life}m` : "—"}
+                        <div>{t.life !== null && t.life !== undefined ? `${t.life}m` : "0m"}</div>
+                        {t.expected_life && Number(t.expected_life) > 0 ? (
+                          <div style={{ fontSize: 10, color: "#1e40af", fontWeight: 700 }}>
+                            of {t.expected_life}m
+                          </div>
+                        ) : null}
                       </td>
                       <td className="right">
                         <button
                           type="button"
                           className="btn"
                           style={{ fontSize: 11, padding: "3px 8px" }}
-                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1, t.life)}
+                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1, t.life, t.expected_life)}
                         >
                           + Return
                         </button>

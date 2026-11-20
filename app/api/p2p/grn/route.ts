@@ -1,0 +1,278 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { query, queryOne } from "@/lib/db";
+
+// GET /api/p2p/grn - List GRNs or POs eligible for receipt
+export async function GET(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const mode = searchParams.get("mode");
+
+    // Mode: pending_pos - returns POs that are in PLACED / PARTIAL_RECEIVED and can be inwarded
+    if (mode === "pending_pos") {
+      const pos = await query(`
+        SELECT 
+          po.id,
+          po.po_no,
+          po.tool_id,
+          po.qty AS ordered_qty,
+          po.vendor_name,
+          po.unit_price,
+          po.vendor_rated_life,
+          po.life_uom,
+          po.delivery_terms,
+          po.expected_delivery,
+          po.status,
+          tm.name AS tool_name,
+          tm.type AS tool_type,
+          tm.brand AS tool_brand,
+          tm.storage_location AS tool_loc,
+          COALESCE((
+            SELECT SUM(grn.received_qty) 
+            FROM p2p_grn grn 
+            WHERE grn.po_id = po.id AND grn.status != 'CANCELLED'
+          ), 0)::int AS total_received_qty
+        FROM p2p_po po
+        JOIN tool_master tm ON po.tool_id = tm.tool_id
+        WHERE po.status IN ('PLACED', 'PARTIAL_RECEIVED')
+        ORDER BY po.placed_at DESC
+      `);
+
+      const pendingPOs = pos.filter((p: any) => p.ordered_qty > p.total_received_qty);
+      return NextResponse.json({ pendingPOs });
+    }
+
+    // Default: Return list of all GRNs with QA, Payment & PO details
+    const grns = await query(`
+      SELECT 
+        grn.id,
+        grn.grn_no,
+        grn.po_id,
+        grn.tool_id,
+        grn.dc_no,
+        grn.invoice_no,
+        grn.ordered_qty,
+        grn.received_qty,
+        grn.received_by,
+        grn.received_date,
+        grn.status,
+        grn.remarks,
+        grn.payment_status,
+        grn.payment_ref,
+        grn.payment_date,
+        grn.payment_done_by,
+        grn.payment_done_at,
+        grn.payment_remarks,
+        grn.created_at,
+        po.po_no,
+        po.vendor_name,
+        po.unit_price,
+        po.total_price,
+        po.vendor_rated_life,
+        po.life_uom,
+        tm.name AS tool_name,
+        tm.type AS tool_type,
+        tm.brand AS tool_brand,
+        tm.storage_location AS tool_loc,
+        qa.id AS qa_id,
+        qa.qa_no,
+        qa.accepted_qty,
+        qa.rejected_qty,
+        qa.status AS qa_status
+      FROM p2p_grn grn
+      JOIN p2p_po po ON grn.po_id = po.id
+      JOIN tool_master tm ON grn.tool_id = tm.tool_id
+      LEFT JOIN p2p_qa qa ON qa.grn_id = grn.id
+      ORDER BY grn.created_at DESC
+    `);
+
+    return NextResponse.json({ grns });
+  } catch (err: any) {
+    console.error("GET /api/p2p/grn error:", err);
+    return NextResponse.json({ error: err.message || "Failed to fetch GRNs" }, { status: 500 });
+  }
+}
+
+// POST /api/p2p/grn - Create Goods Receipt Note by Stores Team
+export async function POST(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    // Check authority: Stores team, Admin, or Super Admin
+    const canCreateGRN = ["stores", "store_keeper", "admin", "super_admin"].includes(user.role || "");
+    if (!canCreateGRN) {
+      return NextResponse.json({
+        error: "Permission denied: Goods Receipt Notes (GRN) must be recorded by the Stores Team."
+      }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const { po_id, dc_no, invoice_no, received_qty, remarks } = body;
+
+    if (!po_id) {
+      return NextResponse.json({ error: "Purchase Order (po_id) is required." }, { status: 400 });
+    }
+    const rQty = parseInt(received_qty, 10);
+    if (!rQty || rQty <= 0) {
+      return NextResponse.json({ error: "Received quantity must be greater than 0." }, { status: 400 });
+    }
+
+    // 1. Fetch PO and verify status
+    const po = await queryOne(`
+      SELECT 
+        po.id,
+        po.po_no,
+        po.tool_id,
+        po.qty AS ordered_qty,
+        po.status,
+        COALESCE((
+          SELECT SUM(grn.received_qty) 
+          FROM p2p_grn grn 
+          WHERE grn.po_id = po.id AND grn.status != 'CANCELLED'
+        ), 0)::int AS total_received_qty
+      FROM p2p_po po
+      WHERE po.id = $1
+    `, [po_id]);
+
+    if (!po) {
+      return NextResponse.json({ error: `PO with ID ${po_id} not found.` }, { status: 404 });
+    }
+
+    if (!["PLACED", "PARTIAL_RECEIVED"].includes(po.status)) {
+      return NextResponse.json({
+        error: `PO ${po.po_no} has status '${po.status}'. Goods can only be inwarded against PLACED orders.`
+      }, { status: 400 });
+    }
+
+    const remainingQty = po.ordered_qty - po.total_received_qty;
+    if (rQty > remainingQty) {
+      return NextResponse.json({
+        error: `Received qty (${rQty}) exceeds remaining order balance (${remainingQty} of ${po.ordered_qty}).`
+      }, { status: 400 });
+    }
+
+    // 2. Generate GRN number: GRN-YYYYMMDD-XXX
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const countRes = await queryOne(
+      "SELECT COUNT(*) AS c FROM p2p_grn WHERE grn_no LIKE $1",
+      [`GRN-${today}-%`]
+    );
+    const seq = String(parseInt(countRes?.c || "0", 10) + 1).padStart(3, "0");
+    const grn_no = `GRN-${today}-${seq}`;
+
+    // 3. Insert into p2p_grn
+    const newGrn = await queryOne(`
+      INSERT INTO p2p_grn (
+        grn_no,
+        po_id,
+        tool_id,
+        dc_no,
+        invoice_no,
+        ordered_qty,
+        received_qty,
+        received_by,
+        received_date,
+        status,
+        payment_status,
+        remarks
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_DATE, 'PENDING_QA', 'PENDING_PAYMENT', $9)
+      RETURNING *
+    `, [
+      grn_no,
+      po.id,
+      po.tool_id,
+      dc_no ? String(dc_no).trim() : null,
+      invoice_no ? String(invoice_no).trim() : null,
+      po.ordered_qty,
+      rQty,
+      user.name || user.email || "store_team",
+      remarks ? String(remarks).trim() : null,
+    ]);
+
+    // 4. Update PO status
+    const newTotalReceived = po.total_received_qty + rQty;
+    const newPoStatus = newTotalReceived >= po.ordered_qty ? "RECEIVED" : "PARTIAL_RECEIVED";
+    await query(
+      "UPDATE p2p_po SET status = $1, updated_at = NOW() WHERE id = $2",
+      [newPoStatus, po.id]
+    );
+
+    return NextResponse.json({
+      ok: true,
+      message: `GRN ${grn_no} recorded by Stores for ${rQty} units. Ready for QA inspection & Accounts payment.`,
+      grn: newGrn,
+      poStatus: newPoStatus
+    });
+  } catch (err: any) {
+    console.error("POST /api/p2p/grn error:", err);
+    return NextResponse.json({ error: err.message || "Failed to create GRN" }, { status: 500 });
+  }
+}
+
+// PATCH /api/p2p/grn - Record Accounts Payment on GRN
+export async function PATCH(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    // Role check: Only Accounts, Admin, or Super Admin can mark payments
+    const canPay = ["accounts", "super_admin", "admin"].includes(user.role || "");
+    if (!canPay) {
+      return NextResponse.json({
+        error: "Permission denied: Payment sign-off must be performed by the Accounts Team."
+      }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const id = Number(body.id);
+    const action = String(body.action || "").toLowerCase();
+    const paymentRef = String(body.payment_ref || "").trim();
+    const paymentDate = body.payment_date || new Date().toISOString().slice(0, 10);
+    const paymentRemarks = String(body.payment_remarks || "").trim();
+
+    if (!id) {
+      return NextResponse.json({ error: "GRN ID is required." }, { status: 400 });
+    }
+
+    if (action === "record_payment") {
+      const updated = await queryOne(`
+        UPDATE p2p_grn
+        SET 
+          payment_status = 'PAYMENT_DONE',
+          payment_ref = $1,
+          payment_date = $2,
+          payment_done_by = $3,
+          payment_done_at = NOW(),
+          payment_remarks = $4
+        WHERE id = $5
+        RETURNING *
+      `, [paymentRef || "NEFT/RTGS Verified", paymentDate, user.name || user.email, paymentRemarks, id]);
+
+      if (!updated) {
+        return NextResponse.json({ error: "GRN not found." }, { status: 404 });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        message: `Payment confirmed for GRN ${updated.grn_no} (Ref: ${paymentRef || "Verified"}).`,
+        grn: updated
+      });
+    }
+
+    return NextResponse.json({ error: `Unknown action '${action}'.` }, { status: 400 });
+  } catch (err: any) {
+    console.error("PATCH /api/p2p/grn error:", err);
+    return NextResponse.json({ error: err.message || "Failed to record payment" }, { status: 500 });
+  }
+}

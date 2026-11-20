@@ -1,0 +1,167 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { query, queryOne } from "@/lib/db";
+
+// GET /api/p2p/pr - List Purchase Requisitions
+export async function GET(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const status = searchParams.get("status");
+
+    let sql = `
+      SELECT 
+        pr.id,
+        pr.pr_no,
+        pr.tool_id,
+        pr.qty,
+        pr.required_date,
+        pr.reason,
+        pr.priority,
+        pr.requested_by,
+        pr.status,
+        pr.approved_by,
+        pr.approved_at,
+        pr.approval_remarks,
+        pr.created_at,
+        tm.name AS tool_name,
+        tm.type AS tool_type,
+        tm.brand AS tool_brand,
+        tm.storage_location AS tool_loc,
+        tm.vendor AS default_vendor,
+        tm.unit_price AS default_price,
+        tm.expected_life,
+        COALESCE(ti.avail, 0)::int AS current_avail,
+        COALESCE(ti.inuse, 0)::int AS current_inuse
+      FROM p2p_pr pr
+      JOIN tool_master tm ON pr.tool_id = tm.tool_id
+      LEFT JOIN tool_inventory ti ON pr.tool_id = ti.tool_id
+    `;
+
+    const params: any[] = [];
+    if (status && status !== "ALL") {
+      params.push(status);
+      sql += ` WHERE pr.status = $1`;
+    }
+
+    sql += ` ORDER BY pr.created_at DESC`;
+
+    const prs = await query(sql, params);
+    return NextResponse.json({ prs });
+  } catch (err: any) {
+    console.error("List PRs error:", err);
+    return NextResponse.json({ error: err.message || "Failed to list purchase requisitions." }, { status: 500 });
+  }
+}
+
+// POST /api/p2p/pr - Create a new Purchase Requisition
+export async function POST(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const toolId = String(body.tool_id || "").trim();
+    const qty = Number(body.qty);
+    const requiredDate = body.required_date || null;
+    const reason = String(body.reason || "").trim();
+    const priority = ["Normal", "High", "Urgent"].includes(body.priority) ? body.priority : "Normal";
+
+    if (!toolId) {
+      return NextResponse.json({ error: "Tool ID is required." }, { status: 400 });
+    }
+    if (!Number.isInteger(qty) || qty <= 0) {
+      return NextResponse.json({ error: "Quantity must be a positive whole number >= 1." }, { status: 400 });
+    }
+
+    // STRICT CHECK: Tool MUST exist in tool_master
+    const masterTool = await queryOne<{ tool_id: string; name: string }>(
+      "SELECT tool_id, name FROM tool_master WHERE tool_id = $1",
+      [toolId]
+    );
+
+    if (!masterTool) {
+      return NextResponse.json(
+        { error: `Tool "${toolId}" does not exist in Tool Master. Only registered master tools can be ordered.` },
+        { status: 400 }
+      );
+    }
+
+    // Auto-generate PR Number: PR-YYYYMMDD-XXXX
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const countRes = await queryOne<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM p2p_pr WHERE pr_no LIKE $1",
+      [`PR-${dateStr}-%`]
+    );
+    const nextSeq = String(Number(countRes?.count || 0) + 1).padStart(3, "0");
+    const prNo = `PR-${dateStr}-${nextSeq}`;
+
+    const requestedBy = user.name || user.email;
+
+    const inserted = await queryOne(
+      `INSERT INTO p2p_pr (
+        pr_no, tool_id, qty, required_date, reason, priority, requested_by, status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING_APPROVAL')
+      RETURNING *`,
+      [prNo, toolId, qty, requiredDate, reason, priority, requestedBy]
+    );
+
+    return NextResponse.json({ ok: true, pr: inserted });
+  } catch (err: any) {
+    console.error("Create PR error:", err);
+    return NextResponse.json({ error: err.message || "Failed to create PR." }, { status: 500 });
+  }
+}
+
+// PATCH /api/p2p/pr - Approve or Reject PR
+export async function PATCH(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
+    }
+
+    // Check authority: Plant Head, Admin, or Super Admin only
+    const canApprove = ["plant_head", "super_admin", "admin"].includes(user.role || "");
+    if (!canApprove) {
+      return NextResponse.json({
+        error: "Permission denied: Only the Plant Head, Admin, or Super Admin can approve or reject Purchase Requisitions.",
+      }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const id = Number(body.id);
+    const action = String(body.action || "").toUpperCase(); // 'APPROVE' | 'REJECT'
+    const remarks = String(body.remarks || "").trim();
+
+    if (!id || !["APPROVE", "REJECT"].includes(action)) {
+      return NextResponse.json({ error: "Invalid PR ID or action." }, { status: 400 });
+    }
+
+    const nextStatus = action === "APPROVE" ? "APPROVED" : "REJECTED";
+    const approvedBy = user.name || user.email;
+
+    const updated = await queryOne(
+      `UPDATE p2p_pr 
+       SET status = $1, approved_by = $2, approved_at = NOW(), approval_remarks = $3, updated_at = NOW()
+       WHERE id = $4
+       RETURNING *`,
+      [nextStatus, approvedBy, remarks, id]
+    );
+
+    if (!updated) {
+      return NextResponse.json({ error: "PR record not found." }, { status: 404 });
+    }
+
+    return NextResponse.json({ ok: true, pr: updated });
+  } catch (err: any) {
+    console.error("Approve/Reject PR error:", err);
+    return NextResponse.json({ error: err.message || "Failed to update PR status." }, { status: 500 });
+  }
+}

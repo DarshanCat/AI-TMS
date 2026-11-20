@@ -9,7 +9,7 @@ export default async function InventoryPage() {
   const supabase = await createClient();
   const { data } = await supabase
     .from("tool_inventory")
-    .select("tool_id,name,type,status,loc,avail,inuse,wregr,atregr,wscrap,scrap,owned,life")
+    .select("tool_id,name,type,status,loc,avail,inuse,wregr,atregr,wscrap,scrap,owned,life,expected_life,life_uom")
     .order("tool_id", { ascending: true })
     .limit(3000);
 

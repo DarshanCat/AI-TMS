@@ -6,7 +6,16 @@ import { parseLogFile } from "./parseLogFile";
 import PendingReturns from "./PendingReturns";
 
 type Vals = Record<string, string>;
-interface RowDraft { rowKey: string; tool_id: string; qty: string; vals: Vals; resolvedName?: string; recordedLife?: number | null; }
+interface RowDraft {
+  rowKey: string;
+  tool_id: string;
+  qty: string;
+  vals: Vals;
+  resolvedName?: string;
+  recordedLife?: number | null;
+  expectedLife?: number | null;
+  lifeUom?: string | null;
+}
 interface PostResult { id: string; ok: boolean; errors: string[]; warnings: string[]; txn_id?: string; rowKey?: string; }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -68,13 +77,21 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
   const addRow = () => setRows((rs) => [...rs, initRow(active)]);
   const delRow = (i: number) => setRows((rs) => rs.length === 1 ? rs : rs.filter((_, j) => j !== i));
 
-  function addReturnRow(toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null) {
+  function addReturnRow(
+    toolId: string,
+    machine: string,
+    person: string,
+    qty: number,
+    recordedLife?: number | null,
+    expectedLife?: number | null
+  ) {
     setRows((rs) => {
       const base = rs.length === 1 && !rs[0].tool_id.trim() ? [] : rs;
       const row = initRow(active);
       row.tool_id = toolId;
       row.qty = String(qty);
       row.recordedLife = recordedLife !== undefined && recordedLife !== null ? Number(recordedLife) : null;
+      row.expectedLife = expectedLife !== undefined && expectedLife !== null ? Number(expectedLife) : null;
       return [...base, row];
     });
     setHeader((h) => ({
@@ -132,6 +149,9 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
       const isScrap = active.txn === "DISPATCH" && dispatchTo === "Scrap";
       const type = isDamage ? "CHIPOFF" : isScrap ? "SCRAP" : active.txn;
       const isNewTool = isInward && r.vals["newtool"] === "Y";
+      const expLife = r.vals["expected_life"]
+        ? Number(r.vals["expected_life"])
+        : (r.expectedLife ? Number(r.expectedLife) : null);
 
       return {
         id: r.tool_id.trim(),
@@ -142,8 +162,25 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
         tofrom: isScrap ? "Scrap Store" : mapped("tofrom", r),
         dc: mapped("dc", r),
         condition: isDamage ? (cond === "Broken" ? "Broken" : "Chip-off") : "",
-        life: (() => { const l = mapped("life", r); return l ? Number(l) : null; })(),
-        remark: r.vals["remarks"] ?? "",
+        life: (() => {
+          const l = mapped("life", r);
+          if (l !== "" && l !== null && l !== undefined && !isNaN(Number(l))) {
+            return Number(l);
+          }
+          if (active.key === "issue" && r.recordedLife !== undefined && r.recordedLife !== null) {
+            return Number(r.recordedLife);
+          }
+          return null;
+        })(),
+        expected_life: expLife,
+        life_uom: r.lifeUom || "Meters",
+        remark: (() => {
+          const baseRem = r.vals["remarks"] ?? "";
+          if (isInward && expLife && !baseRem.includes("Rated Life") && !baseRem.includes("rated")) {
+            return baseRem ? `${baseRem} (Vendor Rated Life: ${expLife}m)` : `Vendor Rated Life: ${expLife}m`;
+          }
+          return baseRem;
+        })(),
         part_no: header["partno"] ?? r.vals["partno"] ?? "",
         work_order: header["wo"] ?? "",
         po_no: header["po"] ?? "",
@@ -163,6 +200,8 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                 length: r.vals["length"] ? Number(r.vals["length"]) : null,
                 nameCode: r.vals["namecode"]?.trim() || "",
                 supplierCode: header["supcode"]?.trim() || "",
+                expected_life: expLife,
+                life_uom: r.lifeUom || "Meters",
               },
             }
           : {}),
@@ -313,8 +352,23 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                           onChange={(v) => setRTool(i, v)}
                           placeholder={isNewTool ? "type the ID your team decided" : "e.g. SC 0680 035 01"}
                           allowNew={isNewTool}
-                          onResolved={(m) => setRows((rs) => rs.map((row, j) =>
-                            j === i ? { ...row, resolvedName: m?.name ?? undefined, recordedLife: m?.life !== undefined && m?.life !== null ? Number(m.life) : null } : row))}
+                          onResolved={(m) => setRows((rs) => rs.map((row, j) => {
+                            if (j !== i) return row;
+                            const currentLife = m?.life !== undefined && m?.life !== null ? Number(m.life) : 0;
+                            return {
+                              ...row,
+                              resolvedName: m?.name ?? undefined,
+                              recordedLife: m?.life !== undefined && m?.life !== null ? Number(m.life) : null,
+                              expectedLife: m?.expected_life !== undefined && m?.expected_life !== null ? Number(m.expected_life) : null,
+                              lifeUom: m?.life_uom ?? "Meters",
+                              vals: {
+                                ...row.vals,
+                                ...(active.key === "issue" && m ? {
+                                  lifeissue: String(currentLife),
+                                } : {}),
+                              },
+                            };
+                          }))}
                         />
                       </td>
                       {!isInward && (
@@ -358,8 +412,105 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                             </td>
                           );
                         }
+                        if (isInward && f.key === "expected_life") {
+                          const existingRated = r.expectedLife && Number(r.expectedLife) > 0 ? Number(r.expectedLife) : null;
+                          return (
+                            <td key={f.key} style={{ minWidth: 140 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                {existingRated && !isNewTool && (
+                                  <div style={{ fontSize: 10, color: "#1e40af", fontWeight: 700 }}>
+                                    Current: {existingRated}m
+                                  </div>
+                                )}
+                                <input
+                                  className="input num"
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder={existingRated ? `${existingRated}m (change)` : "e.g. 60m"}
+                                  value={r.vals[f.key] ?? ""}
+                                  onChange={(e) => setRVal(i, f.key, e.target.value)}
+                                  style={{ width: "100%", background: "#fff" }}
+                                />
+                                {isNewTool && !r.vals[f.key] && (
+                                  <div className="muted" style={{ fontSize: 10, color: "#64748b" }}>
+                                    Vendor capacity (e.g. 60m)
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
+                        if (f.maps === "life" && active.key === "issue") {
+                          const currentLife = r.recordedLife !== undefined && r.recordedLife !== null ? Number(r.recordedLife) : (r.tool_id.trim() ? 0 : null);
+                          const rated = r.expectedLife && Number(r.expectedLife) > 0 ? Number(r.expectedLife) : null;
+                          const val = r.vals[f.key] !== undefined && r.vals[f.key] !== "" ? r.vals[f.key] : (currentLife !== null ? String(currentLife) : "");
+                          const numVal = Number(val) || 0;
+                          return (
+                            <td key={f.key} style={{ minWidth: 155 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10 }}>
+                                  <span style={{ color: "#1e4e5c" }}>
+                                    Current Life: <b style={{ color: "#0f766e" }}>{currentLife !== null ? `${currentLife}m` : "—"}</b>
+                                  </span>
+                                  {rated && (
+                                    <span style={{ color: "#1e40af", fontWeight: 700, background: "#dbeafe", padding: "1px 5px", borderRadius: 3 }}>
+                                      Rated: {rated}m
+                                    </span>
+                                  )}
+                                </div>
+                                <input
+                                  className="input num"
+                                  type="number"
+                                  step="any"
+                                  placeholder="0"
+                                  value={val}
+                                  onChange={(e) => setRVal(i, f.key, e.target.value)}
+                                  style={{ width: "100%", background: "#fff", fontWeight: 600 }}
+                                />
+                                {rated && (
+                                  <div className="muted" style={{ fontSize: 10, color: numVal >= rated ? "#dc2626" : "#64748b" }}>
+                                    {numVal >= rated
+                                      ? `⚠️ At/over 100% of vendor rated capacity (${rated}m)`
+                                      : `${(rated - numVal).toFixed(1)}m capacity remaining`}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
+                        if (f.maps === "life" && active.key === "chipoff") {
+                          const rated = r.expectedLife && Number(r.expectedLife) > 0 ? Number(r.expectedLife) : null;
+                          const failLife = Number(r.vals[f.key]) || 0;
+                          const premature = rated && failLife > 0 && failLife < rated;
+                          return (
+                            <td key={f.key} style={{ minWidth: 150 }}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                {rated && (
+                                  <div style={{ fontSize: 10, color: "#1e40af", fontWeight: 700 }}>
+                                    Vendor Rated: <b>{rated}m</b>
+                                  </div>
+                                )}
+                                <input
+                                  className="input num"
+                                  type="number"
+                                  step="0.01"
+                                  placeholder="Life at failure (e.g. 20m)"
+                                  value={r.vals[f.key] ?? ""}
+                                  onChange={(e) => setRVal(i, f.key, e.target.value)}
+                                />
+                                {premature && (
+                                  <div style={{ fontSize: 10, color: "#dc2626", fontWeight: 700, lineHeight: 1.2 }}>
+                                    ⚠️ Only {failLife}m of {rated}m ({Math.round((failLife / rated) * 100)}%) — premature vendor failure
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
                         if (f.maps === "life" && active.key === "return") {
                           const currentLife = Number(r.recordedLife) || 0;
+                          const rated = r.expectedLife && Number(r.expectedLife) > 0 ? Number(r.expectedLife) : null;
                           const runVal = Number(r.vals[f.key]) || 0;
                           const newCumulative = runVal > 0 ? (currentLife + runVal).toFixed(2) : null;
                           return (
@@ -367,6 +518,11 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
                               <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10, color: "#1e4e5c" }}>
                                   <span>Recorded: <b>{currentLife}m</b></span>
+                                  {rated && (
+                                    <span style={{ color: "#1e40af", fontWeight: 700, background: "#dbeafe", padding: "1px 4px", borderRadius: 3 }}>
+                                      Rated: {rated}m
+                                    </span>
+                                  )}
                                   {newCumulative && <span style={{ color: "#2e7d5b", fontWeight: 700 }}>↳ Total: {newCumulative}m</span>}
                                 </div>
                                 <input

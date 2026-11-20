@@ -4,7 +4,7 @@ import { query, queryOne } from "@/lib/db";
 
 async function requireAdmin() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
+  if (!user || (user.role !== "admin" && user.role !== "super_admin")) {
     return null;
   }
   return user;
@@ -42,7 +42,23 @@ export async function POST(req: Request) {
     const body = await req.json();
     const email = String(body.email || "").trim().toLowerCase();
     const name = String(body.name || "").trim() || email.split("@")[0].replace(/[._]/g, " ");
-    const role = body.role === "admin" ? "admin" : body.role === "viewer" ? "viewer" : "operator";
+    const isSuperAdmin = admin.role === "super_admin";
+    const allowedRoles = [
+      "operator",
+      "viewer",
+      "admin",
+      "super_admin",
+      "plant_head",
+      "accounts",
+      "stores",
+      "tms_manager",
+      "manager",
+      "engineer",
+    ];
+    let role = allowedRoles.includes(body.role) ? body.role : "operator";
+    if (role === "super_admin" && !isSuperAdmin) {
+      role = "admin";
+    }
     const password = String(body.password || "Vijay@123").trim();
     const is_active = body.is_active !== undefined ? Boolean(body.is_active) : true;
 
@@ -77,6 +93,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Admin access required." }, { status: 403 });
     }
 
+    const isSuperAdmin = admin.role === "super_admin";
     const body = await req.json();
     const id = String(body.id || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
@@ -85,9 +102,40 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "User ID or Email is required." }, { status: 400 });
     }
 
-    // Prevent admin from deactivating themselves
-    if (email === admin.email && body.is_active === false) {
-      return NextResponse.json({ error: "You cannot deactivate your own admin account." }, { status: 400 });
+    // Fetch target user to check permissions
+    const targetUser = await queryOne<{ id: string; email: string; role: string }>(
+      id
+        ? "SELECT id, email, role FROM app_users WHERE id = $1"
+        : "SELECT id, email, role FROM app_users WHERE LOWER(email) = LOWER($1)",
+      [id || email]
+    );
+
+    if (!targetUser) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
+
+    const isTargetSelf = targetUser.email.toLowerCase() === admin.email.toLowerCase();
+
+    // Prevent deactivating own account
+    if (isTargetSelf && body.is_active === false) {
+      return NextResponse.json({ error: "You cannot deactivate your own account." }, { status: 400 });
+    }
+
+    // Role changing rules:
+    // Only a Super Admin can change someone's role to/from Admin or Super Admin,
+    // or modify an Admin or Super Admin account.
+    if ((targetUser.role === "admin" || targetUser.role === "super_admin") && !isSuperAdmin && !isTargetSelf) {
+      return NextResponse.json({
+        error: "Permission Denied: Only a Super Admin can modify an Administrator account or change their role.",
+      }, { status: 403 });
+    }
+
+    if (body.role !== undefined) {
+      if ((body.role === "admin" || body.role === "super_admin") && !isSuperAdmin) {
+        return NextResponse.json({
+          error: "Permission Denied: Only a Super Admin can assign Admin or Super Admin roles.",
+        }, { status: 403 });
+      }
     }
 
     const updates: string[] = [];
@@ -99,8 +147,23 @@ export async function PATCH(req: Request) {
     }
 
     if (body.role !== undefined) {
-      const role = body.role === "admin" ? "admin" : body.role === "viewer" ? "viewer" : "operator";
-      params.push(role);
+      const allowedRoles = [
+        "operator",
+        "viewer",
+        "admin",
+        "super_admin",
+        "plant_head",
+        "accounts",
+        "stores",
+        "tms_manager",
+        "manager",
+        "engineer",
+      ];
+      let nextRole = allowedRoles.includes(body.role) ? body.role : "operator";
+      if (nextRole === "super_admin" && !isSuperAdmin) {
+        nextRole = "admin";
+      }
+      params.push(nextRole);
       updates.push(`role = $${params.length}`);
     }
 
@@ -114,14 +177,8 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "No fields to update." }, { status: 400 });
     }
 
-    let sql = `UPDATE app_users SET ${updates.join(", ")} WHERE `;
-    if (id) {
-      params.push(id);
-      sql += `id = $${params.length} RETURNING id, email, name, role, is_active`;
-    } else {
-      params.push(email);
-      sql += `email = $${params.length} RETURNING id, email, name, role, is_active`;
-    }
+    let sql = `UPDATE app_users SET ${updates.join(", ")} WHERE id = $${params.length + 1} RETURNING id, email, name, role, is_active`;
+    params.push(targetUser.id);
 
     const rows = await query(sql, params);
     if (rows.length === 0) {
@@ -143,6 +200,7 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Admin access required." }, { status: 403 });
     }
 
+    const isSuperAdmin = admin.role === "super_admin";
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get("id") || "").trim();
     const email = String(searchParams.get("email") || "").trim().toLowerCase();
@@ -151,21 +209,28 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "User ID or Email is required." }, { status: 400 });
     }
 
-    if (email === admin.email) {
-      return NextResponse.json({ error: "You cannot delete your own admin account." }, { status: 400 });
+    const targetUser = await queryOne<{ id: string; email: string; role: string }>(
+      id
+        ? "SELECT id, email, role FROM app_users WHERE id = $1"
+        : "SELECT id, email, role FROM app_users WHERE LOWER(email) = LOWER($1)",
+      [id || email]
+    );
+
+    if (!targetUser) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
     }
 
-    let sql = "DELETE FROM app_users WHERE ";
-    const params: any[] = [];
-    if (id) {
-      params.push(id);
-      sql += "id = $1";
-    } else {
-      params.push(email);
-      sql += "email = $1";
+    if (targetUser.email.toLowerCase() === admin.email.toLowerCase()) {
+      return NextResponse.json({ error: "You cannot delete your own account." }, { status: 400 });
     }
 
-    await query(sql, params);
+    if ((targetUser.role === "admin" || targetUser.role === "super_admin") && !isSuperAdmin) {
+      return NextResponse.json({
+        error: "Permission Denied: Only a Super Admin can delete an Administrator.",
+      }, { status: 403 });
+    }
+
+    await query("DELETE FROM app_users WHERE id = $1", [targetUser.id]);
     return NextResponse.json({ ok: true, message: "User deleted successfully." });
   } catch (err: any) {
     console.error("Delete user error:", err);

@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 
 const ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Tool Entries", "/dashboard/inbox"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],
@@ -23,6 +24,7 @@ const ADMIN_NAV: [string, string][] = [
 
 const VIEWER_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],
   ["Movement Ledger", "/dashboard/ledger"],
@@ -40,6 +42,7 @@ const VIEWER_NAV: [string, string][] = [
 ];
 
 const OPERATOR_NAV: [string, string][] = [
+  ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Tool Entries (Issue/Inward/Scrap)", "/dashboard/inbox"],
   ["Daily Register", "/dashboard/daily"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -53,9 +56,20 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const user = await getCurrentUser();
   if (!user) redirect("/login");
 
-  const isAdmin = user.role === "admin";
+  const isSuperAdmin = user.role === "super_admin";
+  const isAdmin = user.role === "admin" || isSuperAdmin;
+  const isManagerial = [
+    "admin",
+    "super_admin",
+    "plant_head",
+    "accounts",
+    "manager",
+    "stores",
+    "tms_manager",
+    "engineer",
+  ].includes(user.role || "");
   const isViewer = user.role === "viewer";
-  const navItems = isAdmin ? ADMIN_NAV : isViewer ? VIEWER_NAV : OPERATOR_NAV;
+  const navItems = isManagerial ? ADMIN_NAV : isViewer ? VIEWER_NAV : OPERATOR_NAV;
   const who = user.email;
 
   return (
@@ -67,14 +81,15 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <span style={{
               fontSize: 10,
               fontWeight: 800,
-              padding: "2px 6px",
+              padding: "2px 7px",
               borderRadius: 4,
               letterSpacing: "0.05em",
               textTransform: "uppercase",
-              background: isAdmin ? "#2e7d5b" : isViewer ? "#0284c7" : "#245366",
-              color: "#fff"
+              background: isSuperAdmin ? "linear-gradient(135deg, #7c3aed, #4f46e5)" : isAdmin ? "#2e7d5b" : isViewer ? "#0284c7" : "#245366",
+              color: "#fff",
+              boxShadow: isSuperAdmin ? "0 2px 6px rgba(124, 58, 237, 0.35)" : undefined,
             }}>
-              {isAdmin ? "Admin" : isViewer ? "Viewer" : "Operator"}
+              {isSuperAdmin ? "Super Admin" : isAdmin ? "Admin" : isViewer ? "Viewer" : "Operator"}
             </span>
           </div>
           <div style={{ fontSize: 11, color: "#7fa0a9", marginTop: 2 }}>Vijay Spheroidals</div>
@@ -114,7 +129,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <header style={{ height: 52, borderBottom: "1px solid var(--line)", background: "var(--panel)", display: "flex", alignItems: "center", padding: "0 24px" }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: "var(--ink-soft)" }}>
-            Tool Management System · {isAdmin ? "Administrator Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
+            Tool Management System · {isSuperAdmin ? "Super Administrator Console" : isAdmin ? "Administrator Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
           </div>
           <div style={{ flex: 1 }} />
           <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>

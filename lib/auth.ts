@@ -62,7 +62,28 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!token) return null;
-    return verifySession(token);
+    const session = verifySession(token);
+    if (!session || !session.email) return null;
+
+    try {
+      const liveUser = await queryOne<{ id: string; role: string; is_active: boolean; name: string }>(
+        "SELECT id, role, is_active, name FROM app_users WHERE LOWER(email) = LOWER($1)",
+        [session.email]
+      );
+      if (liveUser) {
+        if (!liveUser.is_active) return null;
+        return {
+          ...session,
+          id: liveUser.id || session.id,
+          name: liveUser.name || session.name,
+          role: liveUser.role || session.role,
+        };
+      }
+    } catch {
+      // Fallback to token if DB query fails temporarily
+    }
+
+    return session;
   } catch {
     return null;
   }

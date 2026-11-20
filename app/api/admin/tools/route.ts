@@ -5,7 +5,7 @@ import { query, queryOne } from "@/lib/db";
 // Helper: Ensure caller is an active admin
 async function requireAdmin() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
+  if (!user || (user.role !== "admin" && user.role !== "super_admin")) {
     return null;
   }
   return user;

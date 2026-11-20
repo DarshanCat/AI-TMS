@@ -6,11 +6,15 @@ import type { UserRow } from "./page";
 export default function UsersClient({
   initialUsers,
   currentAdminEmail,
+  currentUserRole = "admin",
   isReadOnly = false,
+  isSuperAdmin = false,
 }: {
   initialUsers: UserRow[];
   currentAdminEmail: string;
+  currentUserRole?: string;
   isReadOnly?: boolean;
+  isSuperAdmin?: boolean;
 }) {
   const [users, setUsers] = useState<UserRow[]>(initialUsers);
   const [q, setQ] = useState("");
@@ -222,7 +226,12 @@ export default function UsersClient({
           </thead>
           <tbody>
             {filtered.map((u) => {
-              const isSelf = u.email === currentAdminEmail;
+              const isSelf = u.email.toLowerCase() === currentAdminEmail.toLowerCase();
+              const isTargetSuperAdmin = u.role === "super_admin";
+              const isTargetAdmin = u.role === "admin";
+              // Only Super Admin can change another Admin's or Super Admin's role, revoke access, or delete them
+              const canModifyTarget = isSuperAdmin || (!isTargetAdmin && !isTargetSuperAdmin);
+
               return (
                 <tr key={u.id} style={{ background: !u.is_active ? "rgba(255, 243, 205, 0.3)" : undefined }}>
                   <td>
@@ -230,19 +239,38 @@ export default function UsersClient({
                     <div style={{ fontSize: 12, color: "#6c7a89" }}>{u.email}</div>
                   </td>
                   <td>
-                    <span style={{
-                      display: "inline-block",
-                      padding: "2px 8px",
-                      borderRadius: 12,
-                      fontSize: 11,
-                      fontWeight: 700,
-                      textTransform: "uppercase",
-                      background: u.role === "admin" ? "#e8eaf6" : u.role === "viewer" ? "#e0f2fe" : "#f0f4f8",
-                      color: u.role === "admin" ? "#283593" : u.role === "viewer" ? "#0369a1" : "#475569",
-                      border: `1px solid ${u.role === "admin" ? "#c5cae9" : u.role === "viewer" ? "#bae6fd" : "#cbd5e1"}`
-                    }}>
-                      {u.role}
-                    </span>
+                    {u.role === "super_admin" ? (
+                      <span style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        padding: "3px 10px",
+                        borderRadius: 12,
+                        fontSize: 11,
+                        fontWeight: 800,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.5px",
+                        background: "linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)",
+                        color: "#fff",
+                        boxShadow: "0 2px 6px rgba(124, 58, 237, 0.3)",
+                      }}>
+                        SUPER ADMIN 👑
+                      </span>
+                    ) : (
+                      <span style={{
+                        display: "inline-block",
+                        padding: "2px 8px",
+                        borderRadius: 12,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        background: u.role === "admin" ? "#e8eaf6" : u.role === "viewer" ? "#e0f2fe" : "#f0f4f8",
+                        color: u.role === "admin" ? "#283593" : u.role === "viewer" ? "#0369a1" : "#475569",
+                        border: `1px solid ${u.role === "admin" ? "#c5cae9" : u.role === "viewer" ? "#bae6fd" : "#cbd5e1"}`
+                      }}>
+                        {u.role}
+                      </span>
+                    )}
                   </td>
                   <td>
                     {u.is_active ? (
@@ -272,24 +300,26 @@ export default function UsersClient({
                       <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
                         {/* Grant / Revoke Access Button */}
                         {!u.is_active ? (
-                          <button
-                            disabled={busy}
-                            onClick={() => toggleActive(u)}
-                            style={{
-                              background: "#2e7d5b",
-                              color: "#fff",
-                              border: "none",
-                              borderRadius: 4,
-                              padding: "5px 12px",
-                              fontSize: 12,
-                              fontWeight: 700,
-                              cursor: busy ? "not-allowed" : "pointer",
-                            }}
-                          >
-                            ✓ Grant Access
-                          </button>
+                          canModifyTarget ? (
+                            <button
+                              disabled={busy}
+                              onClick={() => toggleActive(u)}
+                              style={{
+                                background: "#2e7d5b",
+                                color: "#fff",
+                                border: "none",
+                                borderRadius: 4,
+                                padding: "5px 12px",
+                                fontSize: 12,
+                                fontWeight: 700,
+                                cursor: busy ? "not-allowed" : "pointer",
+                              }}
+                            >
+                              ✓ Grant Access
+                            </button>
+                          ) : null
                         ) : (
-                          !isSelf && (
+                          !isSelf && canModifyTarget && (
                             <button
                               disabled={busy}
                               onClick={() => toggleActive(u)}
@@ -310,7 +340,7 @@ export default function UsersClient({
                         )}
 
                         {/* Role Select Dropdown */}
-                        {!isSelf && (
+                        {!isSelf && canModifyTarget ? (
                           <select
                             disabled={busy}
                             value={u.role}
@@ -327,13 +357,26 @@ export default function UsersClient({
                             }}
                           >
                             <option value="operator">Operator</option>
-                            <option value="viewer">Viewer (Admin UI)</option>
-                            <option value="admin">Admin</option>
+                            <option value="viewer">Viewer (Read-only)</option>
+                            <option value="manager">Manager (PR & Inward)</option>
+                            <option value="plant_head">Plant Head 🏭 (PR Approval)</option>
+                            <option value="accounts">Accounts 💳 (PO & Payment)</option>
+                            <option value="stores">Stores 📦 (GRN Inward)</option>
+                            <option value="tms_manager">TMS Manager 🔬 (QA Sign-off)</option>
+                            <option value="engineer">Engineer ⚡ (Laser Engraving)</option>
+                            <option value="admin">Admin 🛠️</option>
+                            {isSuperAdmin && (
+                              <option value="super_admin">Super Admin 👑 (CEO / MD)</option>
+                            )}
                           </select>
-                        )}
+                        ) : !isSelf && !canModifyTarget ? (
+                          <span style={{ fontSize: 11, color: "#888", fontStyle: "italic", padding: "4px 8px" }}>
+                            Protected
+                          </span>
+                        ) : null}
 
                         {/* Delete User */}
-                        {!isSelf && (
+                        {!isSelf && canModifyTarget && (
                           <button
                             disabled={busy}
                             onClick={() => deleteUser(u)}
@@ -353,8 +396,8 @@ export default function UsersClient({
                         )}
 
                         {isSelf && (
-                          <span style={{ fontSize: 11, color: "#888", fontStyle: "italic", padding: "4px 8px" }}>
-                            (You)
+                          <span style={{ fontSize: 11, color: isSuperAdmin ? "#7c3aed" : "#888", fontWeight: isSuperAdmin ? 700 : 400, fontStyle: isSuperAdmin ? "normal" : "italic", padding: "4px 8px" }}>
+                            {isSuperAdmin ? "★ Super Admin (You)" : "(You)"}
                           </span>
                         )}
                       </div>
@@ -432,9 +475,18 @@ export default function UsersClient({
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value)}
                 >
-                  <option value="operator">Operator (Issue, Receive, Inward, Scrap, Regrind entries only)</option>
-                  <option value="viewer">Viewer (Admin UI & full crib visibility — Read-only, no entries/deletions)</option>
-                  <option value="admin">Admin (Full access + add/edit/delete tools + user management)</option>
+                  <option value="operator">Operator (Issue, Receive, Inward, Scrap, Regrind entries)</option>
+                  <option value="viewer">Viewer (Read-only access)</option>
+                  <option value="manager">Manager (Raise PR, Verify Inward & Master)</option>
+                  <option value="plant_head">Plant Head 🏭 (PR Requisition Approval Authority)</option>
+                  <option value="accounts">Accounts Team 💳 (PO Creation, Order Placement, Payment Record)</option>
+                  <option value="stores">Stores Team 📦 (Goods Receipt Note / Inward Consignments)</option>
+                  <option value="tms_manager">TMS Manager 🔬 (Technical QA & Dimensions Inspection)</option>
+                  <option value="engineer">Engineer ⚡ (Shank Laser Engraving & Master Inward)</option>
+                  <option value="admin">Admin 🛠️ (Full administrative access)</option>
+                  {isSuperAdmin && (
+                    <option value="super_admin">Super Admin 👑 (CEO / MD / Unrestricted Console Access)</option>
+                  )}
                 </select>
               </div>
 

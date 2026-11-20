@@ -10,6 +10,8 @@ export interface PrepRow {
   issuedBy: string | null;
   inuseQty: number;
   currentLife: number | null;
+  expectedLife?: number | null;
+  lifeUom?: string | null;
 }
 
 type SectionKey = "inUse" | "atVendor" | "waitingRegrind";
@@ -123,7 +125,13 @@ export default function PrepareActions({
       dc: "",
       condition: condition,
       life: lifeValue,
-      remark: returnRemarks.trim() || `Returned from ${row.where} (Life: ${lifeValue ?? "—"})`,
+      remark: (() => {
+        const base = returnRemarks.trim();
+        const totalLife = (Number(row.currentLife) || 0) + (lifeValue || 0);
+        const ratingNote = row.expectedLife ? ` [Ran ${totalLife}m / ${row.expectedLife}m vendor limit]` : "";
+        if (base) return `${base}${ratingNote}`;
+        return `Returned from ${row.where} (Life: +${lifeValue ?? 0}m)${ratingNote}`;
+      })(),
     };
 
     try {
@@ -336,29 +344,68 @@ export default function PrepareActions({
 
               {/* Tool Life Run Input */}
               <div style={{ marginBottom: 14, background: "#f8fafc", padding: 12, borderRadius: 6, border: "1px solid #e2e8f0" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4, flexWrap: "wrap", gap: 4 }}>
                   <label style={{ fontSize: 12, fontWeight: 700, color: "#1e4e5c" }}>
-                    ⏱ Tool Life Run on this job (Passes / Mins)
+                    ⏱ Tool Life Run on this job ({returnTarget.lifeUom || "Meters"})
                   </label>
-                  {returnTarget.currentLife != null && (
-                    <span style={{ fontSize: 11, color: "#64748b" }}>
-                      Current cumulative: <b>{returnTarget.currentLife}</b>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                    <span style={{ color: "#64748b" }}>
+                      Current: <b>{returnTarget.currentLife ?? 0}m</b>
                     </span>
-                  )}
+                    {returnTarget.expectedLife && Number(returnTarget.expectedLife) > 0 ? (
+                      <span style={{ color: "#1e40af", fontWeight: 700, background: "#dbeafe", padding: "1px 6px", borderRadius: 3 }}>
+                        Vendor Limit: {returnTarget.expectedLife}m
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <input
                   type="number"
                   step="any"
                   min="0"
-                  placeholder="e.g. 15 passes or 45 mins run time"
+                  placeholder="e.g. 3 or 4 (meters run)"
                   className="input"
                   style={{ width: "100%", background: "#fff" }}
                   value={returnLifeRun}
                   onChange={(e) => setReturnLifeRun(e.target.value)}
                 />
-                <span style={{ fontSize: 11, color: "#64748b", marginTop: 4, display: "block" }}>
-                  Captures how much life was consumed while running on {returnTarget.where}.
-                </span>
+                {(() => {
+                  const run = parseFloat(returnLifeRun) || 0;
+                  const curr = Number(returnTarget.currentLife) || 0;
+                  const total = curr + run;
+                  const rated = returnTarget.expectedLife && Number(returnTarget.expectedLife) > 0 ? Number(returnTarget.expectedLife) : null;
+                  const isDamaged = returnCondition === "Broken" || returnCondition === "Chipped" || returnCondition === "Worn-out";
+
+                  if (rated && run > 0) {
+                    const pct = Math.min(100, Math.round((total / rated) * 100));
+                    return (
+                      <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 3 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600 }}>
+                          <span>Projected Total: {total.toFixed(1)}m / {rated}m</span>
+                          <span style={{ color: pct >= 90 ? "#dc2626" : pct >= 70 ? "#d97706" : "#16a34a" }}>{pct}% of vendor rating</span>
+                        </div>
+                        {isDamaged && total < rated && (
+                          <div style={{ fontSize: 11, color: "#dc2626", background: "#fef2f2", padding: "4px 8px", borderRadius: 4, fontWeight: 600, border: "1px solid #fecaca" }}>
+                            ⚠️ Premature failure: Broke at {total.toFixed(1)}m against {rated}m vendor rating (only {pct}% achieved). Keep this record for vendor warranty/bargain!
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (rated && isDamaged && curr < rated) {
+                    const pct = Math.min(100, Math.round((curr / rated) * 100));
+                    return (
+                      <div style={{ marginTop: 6, fontSize: 11, color: "#dc2626", background: "#fef2f2", padding: "4px 8px", borderRadius: 4, fontWeight: 600, border: "1px solid #fecaca" }}>
+                        ⚠️ Premature failure: Broke at {curr}m against {rated}m vendor rating (only {pct}% achieved). Keep this record for vendor warranty/bargain!
+                      </div>
+                    );
+                  }
+                  return (
+                    <span style={{ fontSize: 11, color: "#64748b", marginTop: 4, display: "block" }}>
+                      Captures how much life was consumed while running on {returnTarget.where}.
+                    </span>
+                  );
+                })()}
               </div>
 
               <div style={{ marginBottom: 18 }}>
