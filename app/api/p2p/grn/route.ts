@@ -40,8 +40,8 @@ export async function GET(req: Request) {
           ), 0)::int AS total_received_qty
         FROM p2p_po po
         JOIN tool_master tm ON po.tool_id = tm.tool_id
-        WHERE po.status IN ('PLACED', 'PARTIAL_RECEIVED')
-        ORDER BY po.placed_at DESC
+        WHERE po.status IN ('APPROVED_BY_CEO', 'PLACED', 'PARTIAL_RECEIVED')
+        ORDER BY po.created_at DESC
       `);
 
       const pendingPOs = pos.filter((p: any) => p.ordered_qty > p.total_received_qty);
@@ -107,11 +107,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
 
-    // Check authority: Stores team, Admin, or Super Admin
-    const canCreateGRN = ["stores", "store_keeper", "admin", "super_admin"].includes(user.role || "");
+    // Check authority: Stores team, TMS Manager, Engineer, Manager, Admin, or Super Admin
+    const canCreateGRN = ["stores", "store_keeper", "tms_manager", "manager", "engineer", "admin", "super_admin"].includes(user.role || "");
     if (!canCreateGRN) {
       return NextResponse.json({
-        error: "Permission denied: Goods Receipt Notes (GRN) must be recorded by the Stores Team."
+        error: "Permission denied: Goods Receipt Notes (GRN) must be recorded by Stores, TMS Manager, or Admin."
       }, { status: 403 });
     }
 
@@ -147,9 +147,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `PO with ID ${po_id} not found.` }, { status: 404 });
     }
 
-    if (!["PLACED", "PARTIAL_RECEIVED"].includes(po.status)) {
+    if (!["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED"].includes(po.status)) {
       return NextResponse.json({
-        error: `PO ${po.po_no} has status '${po.status}'. Goods can only be inwarded against PLACED orders.`
+        error: `PO ${po.po_no} has status '${po.status}'. Goods can only be inwarded against approved or placed purchase orders.`
       }, { status: 400 });
     }
 

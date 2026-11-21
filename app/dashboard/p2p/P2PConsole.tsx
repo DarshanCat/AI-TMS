@@ -234,9 +234,9 @@ export default function P2PConsole({
   const isCEOorMD = isSuperAdmin || userRole === "ceo" || userRole === "md" || isAdmin;
   const isPlantHead = userRole === "plant_head" || isSuperAdmin || isAdmin;
   const isAccounts = userRole === "accounts" || isSuperAdmin || isAdmin;
-  const isStores = userRole === "stores" || userRole === "store_keeper" || isSuperAdmin || isAdmin;
-  const isTMSManager = userRole === "tms_manager" || userRole === "qa_inspector" || userRole === "manager" || isSuperAdmin || isAdmin;
-  const isEngineerOrManager = ["engineer", "manager", "admin", "super_admin"].includes(userRole);
+  const isStores = userRole === "stores" || userRole === "store_keeper" || isSuperAdmin || isAdmin || ["manager", "engineer", "tms_manager"].includes(userRole);
+  const isTMSManager = userRole === "tms_manager" || userRole === "qa_inspector" || userRole === "manager" || isSuperAdmin || isAdmin || userRole === "engineer";
+  const isEngineerOrManager = ["engineer", "manager", "admin", "super_admin", "tms_manager"].includes(userRole);
 
   // Data collections
   const [prs, setPrs] = useState<PRItem[]>([]);
@@ -1002,7 +1002,7 @@ export default function P2PConsole({
       setQaGrnId(null);
       setQaRemarks("");
       refreshData();
-      if (qaAcceptedQty > 0) {
+      if (!data.isInsert && qaAcceptedQty > 0) {
         setActiveTab("ENGRAVING");
       }
     } catch (err: any) {
@@ -1051,11 +1051,15 @@ export default function P2PConsole({
   }, [prs, pos, grns, engravings]);
 
   const activePoList = useMemo(() => {
-    return pos.filter((p) => ["PLACED", "PARTIAL_RECEIVED"].includes(p.status));
+    return pos.filter((p) => ["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED"].includes(p.status));
   }, [pos]);
 
   const pendingGrnList = useMemo(() => {
     return grns.filter((g) => g.status === "PENDING_QA");
+  }, [grns]);
+
+  const unpaidGrnList = useMemo(() => {
+    return grns.filter((g) => g.payment_status !== "PAYMENT_DONE");
   }, [grns]);
 
   return (
@@ -1964,7 +1968,7 @@ export default function P2PConsole({
                             )}
 
                             {/* Stores Team: Inward GRN Action */}
-                            {["PLACED", "PARTIAL_RECEIVED"].includes(po.status) && balance > 0 && isStores && (
+                            {["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED"].includes(po.status) && balance > 0 && isStores && (
                               <button
                                 onClick={() => startGRNFromPO(po)}
                                 style={{
@@ -1996,21 +2000,46 @@ export default function P2PConsole({
       {/* ================= TAB 3: GOODS RECEIPT & PAYMENTS ================= */}
       {activeTab === "GRN" && (
         <div className="panel">
-          <div className="panel-head">
+          <div className="panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <span>Stores Goods Receipt Notes (GRN) &amp; Accounts Payment ({grns.length})</span>
-            {activePoList.length > 0 && isStores && (
-              <button
-                onClick={() => {
-                  setGrnPoId(activePoList[0]?.id || null);
-                  setGrnReceivedQty(1);
-                  setShowGRNModal(true);
-                }}
-                className="btn"
-                style={{ fontSize: 12, padding: "5px 12px" }}
-              >
-                + Record Inward GRN (Stores)
-              </button>
-            )}
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {isStores && (
+                <button
+                  onClick={() => {
+                    if (activePoList.length > 0) {
+                      setGrnPoId(activePoList[0]?.id || null);
+                      setGrnReceivedQty(1);
+                      setShowGRNModal(true);
+                    } else {
+                      alert("No placed or CEO-approved Purchase Orders pending inward receipt. A PO must be approved by the CEO before Stores can generate a GRN.");
+                    }
+                  }}
+                  className="btn"
+                  style={{ fontSize: 12, padding: "5px 12px" }}
+                >
+                  📥 + Record Inward GRN (Stores)
+                </button>
+              )}
+              {isAccounts && unpaidGrnList.length > 0 && (
+                <button
+                  onClick={() => {
+                    openPaymentModal(unpaidGrnList[0]);
+                  }}
+                  style={{
+                    background: "#1e4e5c",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 4,
+                    padding: "5px 12px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  💳 Record Vendor Payment (Accounts) ({unpaidGrnList.length})
+                </button>
+              )}
+            </div>
           </div>
 
           <div style={{ overflowX: "auto" }}>
@@ -2032,7 +2061,22 @@ export default function P2PConsole({
                 {grns.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: "center", padding: 32, color: "var(--ink-soft)" }}>
-                      No goods receipt notes recorded yet. Stores team inwards tools against PLACED POs.
+                      <div style={{ marginBottom: 12 }}>
+                        No goods receipt notes recorded yet. Stores team inwards tools against approved/placed POs.
+                      </div>
+                      {isStores && activePoList.length > 0 && (
+                        <button
+                          onClick={() => {
+                            setGrnPoId(activePoList[0]?.id || null);
+                            setGrnReceivedQty(1);
+                            setShowGRNModal(true);
+                          }}
+                          className="btn"
+                          style={{ fontSize: 12, padding: "6px 16px" }}
+                        >
+                          📥 Record First Inward GRN Against PO #{activePoList[0]?.po_no} ({activePoList.length} Active POs)
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -2123,9 +2167,72 @@ export default function P2PConsole({
       {/* ================= TAB 4: QA INSPECTION ================= */}
       {activeTab === "QA" && (
         <div className="panel">
-          <div className="panel-head">
-            <span>Technical QA Inspection Register (TMS Manager) ({qas.length})</span>
+          <div className="panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <span>Technical QA Inspection Register (TMS QA / Inward Head) ({qas.length})</span>
+            {isTMSManager && (
+              <button
+                onClick={() => {
+                  if (pendingGrnList.length > 0) {
+                    const first = pendingGrnList[0];
+                    startQAFromGRN(first);
+                  } else {
+                    alert("No pending inward consignments awaiting QA inspection. All inwarded goods have been inspected.");
+                  }
+                }}
+                className="btn"
+                style={{ fontSize: 12, padding: "5px 12px", background: "#2e7d5b" }}
+              >
+                🔬 + Conduct QA Inspection {pendingGrnList.length > 0 ? `(${pendingGrnList.length} Pending)` : ""}
+              </button>
+            )}
           </div>
+
+          {/* Alert for Consignments awaiting QA */}
+          {pendingGrnList.length > 0 && (
+            <div
+              style={{
+                background: "#e6f4ea",
+                border: "1px solid #b7e1cd",
+                borderRadius: 6,
+                padding: "12px 16px",
+                margin: "12px 16px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 10,
+              }}
+            >
+              <div>
+                <strong style={{ color: "#137333", fontSize: 13 }}>
+                  🔬 {pendingGrnList.length} Inwarded Consignment(s) Awaiting Technical QA Inspection
+                </strong>
+                <div style={{ fontSize: 12, color: "#3c4043", marginTop: 2 }}>
+                  Stores team has inwarded these tools. Inspect cutting edge, coating, dimensions, and sign off to add tools to stock.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {pendingGrnList.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => startQAFromGRN(g)}
+                    style={{
+                      background: "#1e8e3e",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 4,
+                      padding: "6px 12px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Inspect {g.grn_no} ({g.tool_id} · {g.received_qty} pcs) ➔
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div style={{ overflowX: "auto" }}>
             <table className="tbl">
@@ -2146,38 +2253,65 @@ export default function P2PConsole({
                 {qas.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: "center", padding: 32, color: "var(--ink-soft)" }}>
-                      No QA inspections recorded yet. TMS Manager conducts inspections from inwarded GRNs.
+                      <div style={{ marginBottom: 12 }}>
+                        No QA inspections recorded yet. TMS Manager conducts inspections from inwarded GRNs.
+                      </div>
+                      {isTMSManager && pendingGrnList.length > 0 && (
+                        <button
+                          onClick={() => startQAFromGRN(pendingGrnList[0])}
+                          className="btn"
+                          style={{ fontSize: 12, padding: "6px 16px", background: "#2e7d5b" }}
+                        >
+                          🔬 Inspect First Pending Consignment (GRN #{pendingGrnList[0].grn_no})
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
-                  qas.map((qa) => (
-                    <tr key={qa.id}>
-                      <td className="id" style={{ fontWeight: 700, color: "#2e7d5b" }}>{qa.qa_no}</td>
-                      <td className="id" style={{ color: "#8a5a12" }}>{qa.grn_no}</td>
-                      <td>
-                        <div className="id" style={{ fontWeight: 700 }}>{qa.tool_id}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>{qa.tool_name}</div>
-                      </td>
-                      <td className="num" style={{ fontWeight: 700, color: "#1b5e20" }}>{qa.accepted_qty}</td>
-                      <td className="num" style={{ fontWeight: 700, color: qa.rejected_qty > 0 ? "#b71c1c" : "inherit" }}>
-                        {qa.rejected_qty}
-                      </td>
-                      <td style={{ fontSize: 12 }}>
-                        <div>Coating: <strong style={{ color: "#2e7d5b" }}>{qa.coating_check}</strong></div>
-                        <div>Visual: <strong style={{ color: "#2e7d5b" }}>{qa.visual_check}</strong></div>
-                      </td>
-                      <td style={{ fontSize: 12 }}>
-                        <div>Dia: {qa.dia_measured ? `${qa.dia_measured}mm` : "—"}</div>
-                        <div>Len: {qa.length_measured ? `${qa.length_measured}mm` : "—"}</div>
-                      </td>
-                      <td style={{ fontSize: 12 }}>{qa.inspected_by}</td>
-                      <td className="right">
-                        {qa.accepted_qty > 0 && (
-                          <span className="chip chip-avail">Queued for Laser Engraving</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  qas.map((qa) => {
+                    const isInsert = Boolean(
+                      qa.tool_name?.toLowerCase().includes("insert") ||
+                      qa.tool_id?.toLowerCase().includes("insert")
+                    );
+                    return (
+                      <tr key={qa.id}>
+                        <td className="id" style={{ fontWeight: 700, color: "#2e7d5b" }}>{qa.qa_no}</td>
+                        <td className="id" style={{ color: "#8a5a12" }}>{qa.grn_no}</td>
+                        <td>
+                          <div className="id" style={{ fontWeight: 700 }}>{qa.tool_id}</div>
+                          <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>{qa.tool_name}</div>
+                        </td>
+                        <td className="num" style={{ fontWeight: 700, color: "#1b5e20" }}>{qa.accepted_qty}</td>
+                        <td className="num" style={{ fontWeight: 700, color: qa.rejected_qty > 0 ? "#b71c1c" : "inherit" }}>
+                          {qa.rejected_qty}
+                        </td>
+                        <td style={{ fontSize: 12 }}>
+                          <div>Coating: <strong style={{ color: "#2e7d5b" }}>{qa.coating_check}</strong></div>
+                          <div>Visual: <strong style={{ color: "#2e7d5b" }}>{qa.visual_check}</strong></div>
+                        </td>
+                        <td style={{ fontSize: 12 }}>
+                          <div>Dia: {qa.dia_measured ? `${qa.dia_measured}mm` : "—"}</div>
+                          <div>Len: {qa.length_measured ? `${qa.length_measured}mm` : "—"}</div>
+                        </td>
+                        <td style={{ fontSize: 12 }}>{qa.inspected_by}</td>
+                        <td className="right">
+                          {qa.accepted_qty > 0 && (
+                            isInsert ? (
+                              <span
+                                className="chip chip-avail"
+                                style={{ background: "#e6f4ea", color: "#137333", border: "1px solid #ceead6" }}
+                                title="Carbide inserts have no shank — bypassed engraving directly into Tool Inventory"
+                              >
+                                ✨ Direct Inward (Insert)
+                              </span>
+                            ) : (
+                              <span className="chip chip-avail">Queued for Laser Engraving</span>
+                            )
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -2190,6 +2324,21 @@ export default function P2PConsole({
         <div className="panel">
           <div className="panel-head">
             <span>Laser Shank Marking &amp; Tool Master Inward (Admin / Manager / Engineer) ({engravings.length})</span>
+          </div>
+
+          <div
+            style={{
+              background: "#fff8e1",
+              border: "1px solid #ffe082",
+              borderRadius: 6,
+              padding: "10px 14px",
+              margin: "12px 16px 0 16px",
+              fontSize: 12,
+              color: "#b06000",
+              lineHeight: 1.45,
+            }}
+          >
+            <strong>💡 Engineering Rule (Inserts vs Shank Tools):</strong> Indexable carbide inserts (turning/milling tips e.g. CNMG, WNMG) have <strong>no shank</strong>. They bypass laser engraving upon QA clearance and are committed directly to active Tool Inventory. Only solid tools with cylindrical/conical steel/carbide shanks (e.g. drills, end mills, reamers) require laser shank marking.
           </div>
 
           <div style={{ overflowX: "auto" }}>
@@ -2214,107 +2363,129 @@ export default function P2PConsole({
                     </td>
                   </tr>
                 ) : (
-                  engravings.map((eng) => (
-                    <tr key={eng.id}>
-                      <td className="id" style={{ fontWeight: 700, color: "#1f6a4a" }}>{eng.engraving_no}</td>
-                      <td>
-                        <div className="id" style={{ fontWeight: 700 }}>{eng.tool_id}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>PO #{eng.po_no} · GRN #{eng.grn_no}</div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{eng.tool_name}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                          Bin: {eng.storage_loc || "Main Store"} · Current Store Avail: <strong>{eng.current_avail}</strong>
-                        </div>
-                      </td>
-                      <td className="num" style={{ fontWeight: 700, fontSize: 14 }}>{eng.qty}</td>
-                      <td>
-                        <span
-                          style={{
-                            fontFamily: "var(--mono)",
-                            background: "#eef3f4",
-                            padding: "3px 8px",
-                            borderRadius: 4,
-                            border: "1px solid #d3d9de",
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: "#1e4e5c",
-                          }}
-                        >
-                          {eng.engraving_text || `VSPL / ${eng.tool_id}`}
-                        </span>
-                        {eng.engraved_by && (
-                          <div style={{ fontSize: 10, color: "var(--ink-soft)", marginTop: 2 }}>
-                            Marked by {eng.engraved_by}
+                  engravings.map((eng) => {
+                    const isInsert = Boolean(
+                      eng.tool_name?.toLowerCase().includes("insert") ||
+                      eng.tool_id?.toLowerCase().includes("insert") ||
+                      eng.engraving_text?.toLowerCase().includes("insert") ||
+                      eng.engraving_text?.toLowerCase().includes("no shank")
+                    );
+                    return (
+                      <tr key={eng.id}>
+                        <td className="id" style={{ fontWeight: 700, color: "#1f6a4a" }}>{eng.engraving_no}</td>
+                        <td>
+                          <div className="id" style={{ fontWeight: 700 }}>{eng.tool_id}</div>
+                          <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>PO #{eng.po_no} · GRN #{eng.grn_no}</div>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{eng.tool_name}</div>
+                          <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                            Bin: {eng.storage_loc || "Main Store"} · Current Store Avail: <strong>{eng.current_avail}</strong>
                           </div>
-                        )}
-                      </td>
-                      <td>
-                        <span style={{ fontWeight: 700, color: "#c8781e" }}>
-                          {eng.vendor_rated_life} {eng.life_uom || "Meters"}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className={`chip ${
-                            eng.status === "ADDED_TO_MASTER"
-                              ? "chip-avail"
-                              : eng.status === "ENGRAVED"
-                              ? "chip-inuse"
-                              : "chip-wregr"
-                          }`}
-                        >
-                          {eng.status}
-                        </span>
-                      </td>
-                      <td className="right">
-                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                          {eng.status === "PENDING_ENGRAVING" && isEngineerOrManager && (
-                            <button
-                              onClick={() => handleEngravingAction(eng.id, "mark_engraved")}
-                              style={{
-                                background: "#c8781e",
-                                color: "#fff",
-                                border: "none",
-                                borderRadius: 4,
-                                padding: "6px 12px",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                              }}
-                            >
-                              ⚡ Mark Engraved
-                            </button>
+                        </td>
+                        <td className="num" style={{ fontWeight: 700, fontSize: 14 }}>{eng.qty}</td>
+                        <td>
+                          <span
+                            style={{
+                              fontFamily: "var(--mono)",
+                              background: isInsert ? "#e8f5e9" : "#eef3f4",
+                              padding: "3px 8px",
+                              borderRadius: 4,
+                              border: isInsert ? "1px solid #c8e6c9" : "1px solid #d3d9de",
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: isInsert ? "#2e7d32" : "#1e4e5c",
+                            }}
+                          >
+                            {eng.engraving_text || `VSPL / ${eng.tool_id}`}
+                          </span>
+                          {eng.engraved_by && (
+                            <div style={{ fontSize: 10, color: "var(--ink-soft)", marginTop: 2 }}>
+                              Marked by {eng.engraved_by}
+                            </div>
                           )}
-
-                          {eng.status === "ENGRAVED" && isEngineerOrManager && (
-                            <button
-                              onClick={() => handleEngravingAction(eng.id, "commit_to_master")}
-                              style={{
-                                background: "#1f6a4a",
-                                color: "#fff",
-                                border: "none",
-                                borderRadius: 4,
-                                padding: "6px 14px",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                boxShadow: "0 2px 4px rgba(31,106,74,0.3)",
-                              }}
+                        </td>
+                        <td>
+                          <span style={{ fontWeight: 700, color: "#c8781e" }}>
+                            {eng.vendor_rated_life} {eng.life_uom || "Meters"}
+                          </span>
+                        </td>
+                        <td>
+                          {isInsert ? (
+                            <span className="chip chip-avail" style={{ background: "#e6f4ea", color: "#137333", border: "1px solid #ceead6" }}>
+                              ✨ Insert (In Stock)
+                            </span>
+                          ) : (
+                            <span
+                              className={`chip ${
+                                eng.status === "ADDED_TO_MASTER"
+                                  ? "chip-avail"
+                                  : eng.status === "ENGRAVED"
+                                  ? "chip-inuse"
+                                  : "chip-wregr"
+                              }`}
                             >
-                              ✅ Add to Tool Master &amp; Inventory
-                            </button>
-                          )}
-
-                          {eng.status === "ADDED_TO_MASTER" && (
-                            <span style={{ color: "#1f6a4a", fontWeight: 700, fontSize: 12 }}>
-                              ✓ In Stock (Avail: {eng.current_avail})
+                              {eng.status}
                             </span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className="right">
+                          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                            {isInsert ? (
+                              <span style={{ color: "#1f6a4a", fontWeight: 700, fontSize: 12 }}>
+                                ✓ Bypassed Shank (Avail: {eng.current_avail})
+                              </span>
+                            ) : (
+                              <>
+                                {eng.status === "PENDING_ENGRAVING" && isEngineerOrManager && (
+                                  <button
+                                    onClick={() => handleEngravingAction(eng.id, "mark_engraved")}
+                                    style={{
+                                      background: "#c8781e",
+                                      color: "#fff",
+                                      border: "none",
+                                      borderRadius: 4,
+                                      padding: "6px 12px",
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    ⚡ Mark Engraved
+                                  </button>
+                                )}
+
+                                {eng.status === "ENGRAVED" && isEngineerOrManager && (
+                                  <button
+                                    onClick={() => handleEngravingAction(eng.id, "commit_to_master")}
+                                    style={{
+                                      background: "#1f6a4a",
+                                      color: "#fff",
+                                      border: "none",
+                                      borderRadius: 4,
+                                      padding: "6px 14px",
+                                      fontSize: 12,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                      boxShadow: "0 2px 4px rgba(31,106,74,0.3)",
+                                    }}
+                                  >
+                                    ✅ Add to Tool Master &amp; Inventory
+                                  </button>
+                                )}
+
+                                {eng.status === "ADDED_TO_MASTER" && (
+                                  <span style={{ color: "#1f6a4a", fontWeight: 700, fontSize: 12 }}>
+                                    ✓ In Stock (Avail: {eng.current_avail})
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -4089,6 +4260,34 @@ export default function P2PConsole({
             </div>
 
             <form onSubmit={handleSubmitQA}>
+              {(() => {
+                const targetGrn = grns.find((g) => g.id === qaGrnId);
+                const isInsert = Boolean(
+                  targetGrn?.tool_name?.toLowerCase().includes("insert") ||
+                  targetGrn?.tool_id?.toLowerCase().includes("insert")
+                );
+                return (
+                  <>
+                    {isInsert && (
+                      <div
+                        style={{
+                          background: "#e6f4ea",
+                          border: "1px solid #b7e1cd",
+                          borderRadius: 6,
+                          padding: "10px 14px",
+                          marginBottom: 14,
+                          fontSize: 12,
+                          color: "#137333",
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong>✓ Carbide Insert Rule Detected:</strong> Inserts do not have shanks. Upon QA approval, these tools will <strong>bypass laser shank engraving</strong> and be committed directly to active Tool Inventory (Store Stock +{qaAcceptedQty || 0}).
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+
               <div style={{ marginBottom: 12 }}>
                 <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
                   Select Pending Consignment (GRN) *
@@ -4230,22 +4429,35 @@ export default function P2PConsole({
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={loading || !qaGrnId}
-                  style={{
-                    background: "#2e7d5b",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: 6,
-                    padding: "9px 22px",
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: loading ? "not-allowed" : "pointer",
-                  }}
-                >
-                  {loading ? "Signing off..." : "✓ Complete QA & Route to Engraving"}
-                </button>
+                {(() => {
+                  const targetGrn = grns.find((g) => g.id === qaGrnId);
+                  const isInsert = Boolean(
+                    targetGrn?.tool_name?.toLowerCase().includes("insert") ||
+                    targetGrn?.tool_id?.toLowerCase().includes("insert")
+                  );
+                  return (
+                    <button
+                      type="submit"
+                      disabled={loading || !qaGrnId}
+                      style={{
+                        background: "#2e7d5b",
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "9px 22px",
+                        fontWeight: 700,
+                        fontSize: 13,
+                        cursor: loading ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {loading
+                        ? "Signing off..."
+                        : isInsert
+                        ? "✓ Approve QA & Direct Inward to Inventory (Insert)"
+                        : "✓ Complete QA & Route to Shank Engraving"}
+                    </button>
+                  );
+                })()}
               </div>
             </form>
           </div>

@@ -11,8 +11,8 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
 
-    // Role check: Only TMS Manager, Admin, or Super Admin can conduct QA inspection
-    const canInspectQA = ["tms_manager", "manager", "admin", "super_admin"].includes(user.role || "");
+    // Role check: TMS Manager, QA Inspector, Engineer, Manager, Admin, or Super Admin can conduct QA inspection
+    const canInspectQA = ["tms_manager", "qa_inspector", "manager", "engineer", "admin", "super_admin"].includes(user.role || "");
     if (!canInspectQA) {
       return NextResponse.json({
         error: "Permission denied: Technical QA inspection must be conducted by the TMS Manager or QA Incharge."
@@ -115,8 +115,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
 
-    // Role check: Only TMS Manager, Admin, or Super Admin can conduct QA inspection
-    const canInspectQA = ["tms_manager", "manager", "admin", "super_admin"].includes(user.role || "");
+    // Role check: TMS Manager, QA Inspector, Engineer, Manager, Admin, or Super Admin can conduct QA inspection
+    const canInspectQA = ["tms_manager", "qa_inspector", "manager", "engineer", "admin", "super_admin"].includes(user.role || "");
     if (!canInspectQA) {
       return NextResponse.json({
         error: "Permission denied: Technical QA inspection must be conducted by the TMS Manager or QA Incharge."
@@ -229,9 +229,23 @@ export async function POST(req: Request) {
     // 4. Update GRN status
     await query("UPDATE p2p_grn SET status = 'QA_COMPLETED' WHERE id = $1", [grn.id]);
 
-    // 5. If accepted_qty > 0, automatically queue for laser engraving
+    // 5. If accepted_qty > 0: Check if tool is an insert (inserts have no shank and bypass laser engraving)
     let engravingRecord = null;
+    let autoCommittedToStock = false;
+
     if (aQty > 0) {
+      // Check tool_master for tool type and name
+      const masterTool = await queryOne<{ tool_id: string; name: string; type: string }>(
+        "SELECT tool_id, name, type FROM tool_master WHERE tool_id = $1",
+        [grn.tool_id]
+      );
+
+      const isInsert = Boolean(
+        masterTool?.type?.toLowerCase().includes("insert") ||
+        masterTool?.name?.toLowerCase().includes("insert") ||
+        grn.tool_id.toLowerCase().includes("insert")
+      );
+
       const engCountRes = await queryOne(
         "SELECT COUNT(*) AS c FROM p2p_engraving WHERE engraving_no LIKE $1",
         [`ENG-${today}-%`]
@@ -239,30 +253,111 @@ export async function POST(req: Request) {
       const engSeq = String(parseInt(engCountRes?.c || "0", 10) + 1).padStart(3, "0");
       const engraving_no = `ENG-${today}-${engSeq}`;
 
-      engravingRecord = await queryOne(`
-        INSERT INTO p2p_engraving (
+      if (isInsert) {
+        // Inserts have no shank to engrave: directly commit to Tool Master & Inventory
+        autoCommittedToStock = true;
+        const ratedLife = Number(grn.vendor_rated_life) || 0;
+
+        // 5a. Update or insert tool_inventory
+        const existingInv = await queryOne(
+          "SELECT tool_id, avail, inuse FROM tool_inventory WHERE tool_id = $1",
+          [grn.tool_id]
+        );
+        if (existingInv) {
+          await query(`
+            UPDATE tool_inventory
+            SET 
+              avail = avail + $1,
+              expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
+              updated_at = NOW()
+            WHERE tool_id = $3
+          `, [aQty, ratedLife, grn.tool_id]);
+        } else {
+          await query(`
+            INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, created_at, updated_at)
+            VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, 'Meters', NOW(), NOW())
+          `, [grn.tool_id, aQty, ratedLife > 0 ? ratedLife : null]);
+        }
+
+        // 5b. Update expected_life in tool_master if provided
+        if (ratedLife > 0) {
+          await query(`
+            UPDATE tool_master
+            SET expected_life = $1, updated_at = NOW()
+            WHERE tool_id = $2
+          `, [ratedLife, grn.tool_id]);
+        }
+
+        // 5c. Post INWARD audit transaction in tool_ledger
+        const poForLedger = await queryOne<{ po_no: string; vendor_name: string }>(
+          "SELECT po_no, vendor_name FROM p2p_po WHERE id = $1",
+          [grn.po_id]
+        );
+        await query(`
+          INSERT INTO tool_ledger (
+            ts, tool_id, txn_type, qty, person, machine, tofrom, dc, condition, life, remarks, po_no, unit_price, issued_by
+          )
+          VALUES (
+            NOW(), $1, 'INWARD', $2, $3, '', $4, $5, 'NEW', $6, 'Direct Inward (Insert - Bypassed Shank Engraving)', $7, $8, $9
+          )
+        `, [
+          grn.tool_id,
+          aQty,
+          user.name || user.email || "inspector",
+          poForLedger?.vendor_name || "Vendor",
+          grn.dc_no || "",
+          ratedLife,
+          poForLedger?.po_no || "",
+          grn.unit_price || 0,
+          user.name || user.email || "inspector"
+        ]);
+
+        // 5d. Log in p2p_engraving with ADDED_TO_MASTER status for complete tracking
+        engravingRecord = await queryOne(`
+          INSERT INTO p2p_engraving (
+            engraving_no, qa_id, po_id, tool_id, qty, vendor_rated_life, unit_price, engraving_text,
+            is_engraved, engraved_by, engraved_at, is_added_to_inventory, status
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, NOW(), TRUE, 'ADDED_TO_MASTER')
+          RETURNING *
+        `, [
           engraving_no,
-          qa_id,
-          po_id,
-          tool_id,
-          qty,
-          vendor_rated_life,
-          unit_price,
-          engraving_text,
-          status
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING_ENGRAVING')
-        RETURNING *
-      `, [
-        engraving_no,
-        newQa.id,
-        grn.po_id,
-        grn.tool_id,
-        aQty,
-        grn.vendor_rated_life || 0,
-        grn.unit_price || 0,
-        `VSPL / ${grn.tool_id}`
-      ]);
+          newQa.id,
+          grn.po_id,
+          grn.tool_id,
+          aQty,
+          grn.vendor_rated_life || 0,
+          grn.unit_price || 0,
+          "N/A (Carbide Insert - No Shank Engraving Required)",
+          user.name || user.email || "qa_inspector"
+        ]);
+      } else {
+        // Solid tool with shank: queue for laser shank engraving
+        engravingRecord = await queryOne(`
+          INSERT INTO p2p_engraving (
+            engraving_no,
+            qa_id,
+            po_id,
+            tool_id,
+            qty,
+            vendor_rated_life,
+            unit_price,
+            engraving_text,
+            status
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING_ENGRAVING')
+          RETURNING *
+        `, [
+          engraving_no,
+          newQa.id,
+          grn.po_id,
+          grn.tool_id,
+          aQty,
+          grn.vendor_rated_life || 0,
+          grn.unit_price || 0,
+          `VSPL / ${grn.tool_id}`
+        ]);
+      }
     }
 
     // Queue QA notification events
@@ -280,6 +375,7 @@ export async function POST(req: Request) {
           po_no: poForQa?.po_no || "N/A",
           accepted_qty: aQty,
           tool_id: grn.tool_id,
+          auto_committed: autoCommittedToStock,
         },
       });
     }
@@ -302,9 +398,14 @@ export async function POST(req: Request) {
       });
     }
 
+    const statusMsg = autoCommittedToStock
+      ? `QA inspection ${qa_no} completed. ${aQty} units accepted (Carbide inserts bypass laser shank engraving and have been committed directly to active Tool Inventory: Store Stock +${aQty}).`
+      : `QA inspection ${qa_no} completed. ${aQty} units accepted (Sent to laser shank engraving queue), ${rQty} units rejected.`;
+
     return NextResponse.json({
       ok: true,
-      message: `QA inspection ${qa_no} completed. ${aQty} units accepted, ${rQty} units rejected.${aQty > 0 ? " Sent to Engraving queue." : ""}`,
+      message: statusMsg,
+      isInsert: autoCommittedToStock,
       qa: newQa,
       engraving: engravingRecord
     });
