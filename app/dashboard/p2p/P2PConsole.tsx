@@ -217,26 +217,134 @@ interface EngravingItem {
   life_uom: string;
 }
 
+export type P2PTab = "PR" | "PO" | "GRN" | "QA" | "ENGRAVING" | "NOTIFICATIONS";
+export type RolePerspective = "PLANT_HEAD" | "CEO" | "ACCOUNTS" | "STORES" | "TMS_QA" | "ENGINEER" | "ALL";
+
 export default function P2PConsole({
   currentUser,
   isAdmin,
+  initialTabParam,
+  targetPoNo,
+  targetPrNo,
 }: {
   currentUser: SessionUser;
   isAdmin: boolean;
+  initialTabParam?: string;
+  targetPoNo?: string;
+  targetPrNo?: string;
 }) {
-  const [activeTab, setActiveTab] = useState<"PR" | "PO" | "GRN" | "QA" | "ENGRAVING" | "NOTIFICATIONS">("PR");
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
-  // Role permissions helpers
-  const userRole = currentUser.role || "operator";
-  const isSuperAdmin = userRole === "super_admin";
-  const isCEOorMD = isSuperAdmin || userRole === "ceo" || userRole === "md" || isAdmin;
-  const isPlantHead = userRole === "plant_head" || isSuperAdmin || isAdmin;
-  const isAccounts = userRole === "accounts" || isSuperAdmin || isAdmin;
-  const isStores = userRole === "stores" || userRole === "store_keeper" || isSuperAdmin || isAdmin || ["manager", "engineer", "tms_manager"].includes(userRole);
-  const isTMSManager = userRole === "tms_manager" || userRole === "qa_inspector" || userRole === "manager" || isSuperAdmin || isAdmin || userRole === "engineer";
-  const isEngineerOrManager = ["engineer", "manager", "admin", "super_admin", "tms_manager"].includes(userRole);
+  // User corporate identity resolution
+  const userRole = (currentUser.role || "operator").toLowerCase();
+  const userEmail = (currentUser.email || "").toLowerCase();
+
+  const isDirectCEO = userRole === "ceo" || userRole === "md" || userEmail.includes("aravind") || userEmail.startsWith("hrd@");
+  const isDirectPlantHead = userRole === "plant_head" || userEmail.includes("rajesh.l");
+  const isDirectAccounts = userRole === "accounts" || userEmail.includes("accounts@");
+  const isDirectStores = userRole === "stores" || userRole === "store_keeper";
+  const isDirectTMS = userEmail.includes("ravi.s") || userRole === "tms_manager" || userRole === "qa_inspector";
+  const isDirectEngineer = userRole === "engineer";
+  const isSuperAdmin = userRole === "super_admin" && !isDirectCEO;
+  const isGlobalAdmin = ((userRole === "admin" && !isDirectTMS && !isDirectPlantHead && !isDirectAccounts && !isDirectStores && !isDirectCEO) || isSuperAdmin);
+
+  // Natural corporate role persona
+  const naturalPersona: RolePerspective = 
+    isDirectPlantHead ? "PLANT_HEAD" :
+    isDirectCEO ? "CEO" :
+    isDirectAccounts ? "ACCOUNTS" :
+    isDirectStores ? "STORES" :
+    isDirectTMS ? "TMS_QA" :
+    isDirectEngineer ? "ENGINEER" :
+    "ALL";
+
+  // Admins can toggle perspective to preview or work in any role
+  const [activeRoleView, setActiveRoleView] = useState<RolePerspective>(naturalPersona);
+  const effectiveRole = isGlobalAdmin ? activeRoleView : naturalPersona;
+
+  // Compute allowed tabs based on role to eliminate clutter
+  const allowedTabs: P2PTab[] = useMemo(() => {
+    switch (effectiveRole) {
+      case "PLANT_HEAD":
+        return ["PR", "PO"];
+      case "CEO":
+        return ["PO", "PR"];
+      case "ACCOUNTS":
+        return ["PO", "PR", "GRN"];
+      case "STORES":
+        return ["GRN", "PO"];
+      case "TMS_QA":
+        return ["QA", "GRN", "PR", "ENGRAVING"];
+      case "ENGINEER":
+        return ["ENGRAVING", "QA", "PR"];
+      case "ALL":
+      default:
+        return isAdmin
+          ? ["PR", "PO", "GRN", "QA", "ENGRAVING", "NOTIFICATIONS"]
+          : ["PR", "PO", "GRN", "QA", "ENGRAVING"];
+    }
+  }, [effectiveRole, isAdmin]);
+
+  // Determine initial active tab
+  const getInitialTab = (): P2PTab => {
+    if (initialTabParam) {
+      const up = initialTabParam.toUpperCase() as P2PTab;
+      if (allowedTabs.includes(up)) return up;
+    }
+    return allowedTabs[0] || "PR";
+  };
+
+  const [activeTab, setActiveTab] = useState<P2PTab>(getInitialTab);
+
+  // Auto-align active tab if role changes
+  useEffect(() => {
+    if (!allowedTabs.includes(activeTab)) {
+      setActiveTab(allowedTabs[0] || "PR");
+    }
+  }, [allowedTabs, activeTab]);
+
+  // Role Action Permissions
+  const canRaisePR = ["TMS_QA", "ENGINEER", "ALL"].includes(effectiveRole) || isDirectTMS || isDirectEngineer || isGlobalAdmin;
+  const canAuthorizePR = ["PLANT_HEAD", "ALL"].includes(effectiveRole) && (isDirectPlantHead || isGlobalAdmin);
+  const canCreatePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
+  const canApprovePO = ["CEO", "ALL"].includes(effectiveRole) && (isDirectCEO || isSuperAdmin);
+  const canPlacePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
+  const canInwardGRN = ["STORES", "TMS_QA", "ALL"].includes(effectiveRole) && (isDirectStores || isDirectTMS || isGlobalAdmin);
+  const canRecordPayment = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
+  const canConductQA = ["TMS_QA", "ALL"].includes(effectiveRole) && (isDirectTMS || isGlobalAdmin);
+  const canEngrave = ["ENGINEER", "TMS_QA", "ALL"].includes(effectiveRole) && (isDirectEngineer || isDirectTMS || isGlobalAdmin);
+
+  // Role title & description for contextual portal banner
+  let rolePortalTitle = "Full Procure-to-Pay Tooling Pipeline (Global View)";
+  let rolePortalDesc = "Overview of all tooling requisition, PO, inwarding, QA, and stock lifecycle stages.";
+  let roleBadge = "System Admin 🛠️";
+
+  if (effectiveRole === "PLANT_HEAD") {
+    rolePortalTitle = "Plant Head Requisition Authorization Portal";
+    rolePortalDesc = "Review and authorize shop floor tool requisitions before Accounts can generate Purchase Orders.";
+    roleBadge = "Plant Head 🏭";
+  } else if (effectiveRole === "CEO") {
+    rolePortalTitle = "CEO & MD Executive Financial Approval Portal";
+    rolePortalDesc = "Review commercial purchase orders, supplier quotations, and grant executive authorization for order placement.";
+    roleBadge = "CEO / MD 👔";
+  } else if (effectiveRole === "ACCOUNTS") {
+    rolePortalTitle = "Accounts & Commercial Tooling Portal";
+    rolePortalDesc = "Convert approved requisitions into POs, place orders with suppliers, and process inwarded consignment payments.";
+    roleBadge = "Accounts 💳";
+  } else if (effectiveRole === "STORES") {
+    rolePortalTitle = "Stores Inward Goods Receipt Portal";
+    rolePortalDesc = "Receive vendor tool deliveries against placed POs, record DC/Invoice details, and generate Goods Receipt Notes (GRN).";
+    roleBadge = "Stores 📦";
+  } else if (effectiveRole === "TMS_QA") {
+    rolePortalTitle = "Tool Requisition, Inward & Quality Assurance Portal";
+    rolePortalDesc = "Raise tool requisitions, inward deliveries, and conduct technical cutting-edge QA inspection before stock entry.";
+    roleBadge = "Inward & QA Head 🔬";
+  } else if (effectiveRole === "ENGINEER") {
+    rolePortalTitle = "Tool Room & Laser Shank Engraving Portal";
+    rolePortalDesc = "Laser mark shanks for solid tooling and commit cleared tools into active Tool Master stock.";
+    roleBadge = "Engineer ⚡";
+  }
 
   // Data collections
   const [prs, setPrs] = useState<PRItem[]>([]);
@@ -404,6 +512,36 @@ export default function P2PConsole({
       })
       .catch((err) => console.error("Error loading master tools:", err));
   }, []);
+
+  // Auto-focus target PO from notification link
+  useEffect(() => {
+    if (targetPoNo && pos.length > 0) {
+      const match = pos.find((p) => p.po_no === targetPoNo);
+      if (match) {
+        setActiveTab("PO");
+        if (match.status === "SUBMITTED_FOR_APPROVAL" && canApprovePO) {
+          setSelectedPOForCEO(match);
+          setCeoRemarks("");
+          setShowCEOReviewModal(true);
+        }
+      }
+    }
+  }, [targetPoNo, pos, canApprovePO]);
+
+  // Auto-focus target PR from notification link
+  useEffect(() => {
+    if (targetPrNo && prs.length > 0) {
+      const match = prs.find((p) => p.pr_no === targetPrNo);
+      if (match) {
+        setActiveTab("PR");
+        if (match.status === "PENDING_APPROVAL" && canAuthorizePR) {
+          setSelectedPRForReview(match);
+          setPlantHeadRemarks("");
+          setShowPRReviewModal(true);
+        }
+      }
+    }
+  }, [targetPrNo, prs, canAuthorizePR]);
 
   // Helper for uploading quotation / drawing attachments
   const handleFileUpload = async (
@@ -1065,7 +1203,7 @@ export default function P2PConsole({
   return (
     <div>
       {/* Header Bar */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, flexWrap: "wrap", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12, flexWrap: "wrap", gap: 12 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <h1 className="page-title" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -1075,25 +1213,25 @@ export default function P2PConsole({
               style={{
                 fontSize: 11,
                 fontWeight: 700,
-                padding: "2px 8px",
+                padding: "3px 9px",
                 borderRadius: 999,
-                background: "#e3ecf3",
-                color: "#1e4e5c",
-                border: "1px solid #c2d7e6",
-                textTransform: "uppercase",
+                background: "#1e4e5c",
+                color: "#ffffff",
+                boxShadow: "0 1px 3px rgba(30,78,92,0.3)",
+                letterSpacing: "0.03em",
               }}
             >
-              Role: {userRole}
+              {roleBadge}
             </span>
           </div>
           <p className="page-sub" style={{ margin: 0, marginTop: 4 }}>
-            Multi-Tier P2P Lifecycle: PR (Admin/Mgr) ➔ Plant Head Approval ➔ PO (Accounts) ➔ CEO &amp; MD Approval ➔ Order Placed ➔ Stores GRN ➔ Accounts Payment ➔ QA (TMS Mgr) ➔ Shank Engraving &amp; Master Inward (Engineer/Mgr).
+            Vijay Spheroidals Tooling Requisition, Procurement, Quality Assurance, and Stock Management.
           </p>
         </div>
 
         {/* Global Toolbar Action Buttons */}
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {isEngineerOrManager && (
+          {canRaisePR && (
             <button
               onClick={() => {
                 resetPRForm();
@@ -1140,10 +1278,86 @@ export default function P2PConsole({
         </div>
       </div>
 
+      {/* Admin Department Perspective Filter Switcher */}
+      {isGlobalAdmin && (
+        <div
+          style={{
+            background: "#f8fafc",
+            border: "1px solid #e2e8f0",
+            borderRadius: 8,
+            padding: "8px 14px",
+            marginBottom: 14,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#475569" }}>
+            <span>👁️ Admin Perspective Switcher:</span>
+            <span style={{ fontSize: 11, fontWeight: 500, color: "#64748b" }}>(Filter tabs and actions by corporate department)</span>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[
+              { id: "ALL", label: "🌐 All Stages (Global)" },
+              { id: "PLANT_HEAD", label: "🏭 Plant Head (PR Review)" },
+              { id: "CEO", label: "👔 CEO / MD (PO Review)" },
+              { id: "ACCOUNTS", label: "💳 Accounts (PO & Pay)" },
+              { id: "STORES", label: "📦 Stores (GRN)" },
+              { id: "TMS_QA", label: "🔬 TMS QA & Inward Head" },
+              { id: "ENGINEER", label: "⚡ Tool Room / Laser" },
+            ].map((r) => (
+              <button
+                key={r.id}
+                onClick={() => setActiveRoleView(r.id as RolePerspective)}
+                style={{
+                  background: activeRoleView === r.id ? "#1e4e5c" : "#ffffff",
+                  color: activeRoleView === r.id ? "#ffffff" : "#334155",
+                  border: activeRoleView === r.id ? "1px solid #1e4e5c" : "1px solid #cbd5e1",
+                  borderRadius: 5,
+                  padding: "4px 10px",
+                  fontSize: 11,
+                  fontWeight: activeRoleView === r.id ? 700 : 500,
+                  cursor: "pointer",
+                  boxShadow: activeRoleView === r.id ? "0 1px 3px rgba(30,78,92,0.3)" : "none",
+                }}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Role Context & Guidance Banner */}
+      <div
+        style={{
+          background: "#f0fdf4",
+          border: "1px solid #bbf7d0",
+          borderRadius: 6,
+          padding: "10px 14px",
+          marginBottom: 16,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 10,
+        }}
+      >
+        <div>
+          <strong style={{ fontSize: 13, color: "#166534" }}>{rolePortalTitle}</strong>
+          <div style={{ fontSize: 12, color: "#1e3a2b", marginTop: 2 }}>{rolePortalDesc}</div>
+        </div>
+        <div style={{ fontSize: 11, fontWeight: 700, background: "#dcfce7", color: "#166534", padding: "4px 10px", borderRadius: 4 }}>
+          Signed in: {currentUser.name || currentUser.email} · {roleBadge}
+        </div>
+      </div>
+
       {/* Role Action Notification Banners */}
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
         {/* Plant Head Notification */}
-        {isPlantHead && stats.pendingPr > 0 && (
+        {canAuthorizePR && stats.pendingPr > 0 && (
           <div
             style={{
               background: "#fff8e1",
@@ -1157,7 +1371,7 @@ export default function P2PConsole({
               alignItems: "center",
             }}
           >
-            <span>🔔 <strong>Plant Head Action Required:</strong> {stats.pendingPr} Requisitions are awaiting your approval before Accounts can generate POs.</span>
+            <span>🔔 <strong>Plant Head Action Required:</strong> {stats.pendingPr} Requisition(s) are awaiting your operational approval before Accounts can generate POs.</span>
             <button onClick={() => setActiveTab("PR")} style={{ background: "#c8781e", color: "#fff", border: "none", padding: "4px 10px", borderRadius: 4, fontWeight: 700, fontSize: 11, cursor: "pointer" }}>
               Review PRs ➔
             </button>
@@ -1165,7 +1379,7 @@ export default function P2PConsole({
         )}
 
         {/* CEO & MD Notification */}
-        {isCEOorMD && stats.pendingCEOApproval > 0 && (
+        {canApprovePO && stats.pendingCEOApproval > 0 && (
           <div
             style={{
               background: "#ede7f6",
@@ -1179,7 +1393,7 @@ export default function P2PConsole({
               alignItems: "center",
             }}
           >
-            <span>👑 <strong>CEO &amp; MD Action Required:</strong> {stats.pendingCEOApproval} Purchase Orders are awaiting your authorization before placement with vendors.</span>
+            <span>👑 <strong>CEO &amp; MD Action Required:</strong> {stats.pendingCEOApproval} Purchase Order(s) are awaiting your executive authorization before placement with vendors.</span>
             <button onClick={() => setActiveTab("PO")} style={{ background: "#61407e", color: "#fff", border: "none", padding: "4px 10px", borderRadius: 4, fontWeight: 700, fontSize: 11, cursor: "pointer" }}>
               Authorize POs ➔
             </button>
@@ -1187,7 +1401,7 @@ export default function P2PConsole({
         )}
 
         {/* Accounts Notification */}
-        {isAccounts && (stats.approvedPr > 0 || stats.approvedByCEO > 0 || stats.pendingPayment > 0) && (
+        {(canCreatePO || canPlacePO || canRecordPayment) && (stats.approvedPr > 0 || stats.approvedByCEO > 0 || stats.pendingPayment > 0) && (
           <div
             style={{
               background: "#e8f5e9",
@@ -1204,11 +1418,55 @@ export default function P2PConsole({
             }}
           >
             <div>
-              💳 <strong>Accounts Team Queue:</strong>{" "}
+              💳 <strong>Accounts Commercial Queue:</strong>{" "}
               {stats.approvedPr > 0 && <span>• <strong>{stats.approvedPr}</strong> Approved PR(s) ready for PO creation </span>}
               {stats.approvedByCEO > 0 && <span>• <strong>{stats.approvedByCEO}</strong> CEO-Approved PO(s) ready for Order Placement </span>}
               {stats.pendingPayment > 0 && <span>• <strong>{stats.pendingPayment}</strong> Inwarded GRN(s) pending payment sign-off</span>}
             </div>
+          </div>
+        )}
+
+        {/* Stores Notification */}
+        {canInwardGRN && activePoList.length > 0 && (
+          <div
+            style={{
+              background: "#fff3e0",
+              border: "1px solid #ffe0b2",
+              borderRadius: 6,
+              padding: "8px 14px",
+              fontSize: 12,
+              color: "#e65100",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <span>📦 <strong>Stores Inward Queue:</strong> {activePoList.length} Active Purchase Order(s) placed with vendors are pending delivery receipt.</span>
+            <button onClick={() => setActiveTab("GRN")} style={{ background: "#e65100", color: "#fff", border: "none", padding: "4px 10px", borderRadius: 4, fontWeight: 700, fontSize: 11, cursor: "pointer" }}>
+              Inward GRN ➔
+            </button>
+          </div>
+        )}
+
+        {/* TMS QA Notification */}
+        {canConductQA && stats.pendingGrnQa > 0 && (
+          <div
+            style={{
+              background: "#e6f4ea",
+              border: "1px solid #b7e1cd",
+              borderRadius: 6,
+              padding: "8px 14px",
+              fontSize: 12,
+              color: "#137333",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <span>🔬 <strong>TMS Quality Queue:</strong> {stats.pendingGrnQa} Inwarded Consignment(s) are awaiting technical cutting-edge QA inspection.</span>
+            <button onClick={() => setActiveTab("QA")} style={{ background: "#1e8e3e", color: "#fff", border: "none", padding: "4px 10px", borderRadius: 4, fontWeight: 700, fontSize: 11, cursor: "pointer" }}>
+              Inspect QA ➔
+            </button>
           </div>
         )}
       </div>
@@ -1295,7 +1553,7 @@ export default function P2PConsole({
         </div>
       </div>
 
-      {/* 5-Step Process Tabs */}
+      {/* Process Tabs - Dynamically filtered to the user's role */}
       <div
         style={{
           display: "flex",
@@ -1306,137 +1564,147 @@ export default function P2PConsole({
           overflowX: "auto",
         }}
       >
-        <button
-          onClick={() => setActiveTab("PR")}
-          style={{
-            padding: "12px 18px",
-            border: "none",
-            borderBottom: activeTab === "PR" ? "3px solid #1e4e5c" : "3px solid transparent",
-            background: activeTab === "PR" ? "#f5f7f8" : "transparent",
-            color: activeTab === "PR" ? "#1e4e5c" : "var(--ink-soft)",
-            fontWeight: activeTab === "PR" ? 700 : 600,
-            fontSize: 13,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span>📝 1. Requisitions (PR)</span>
-          {stats.pendingPr > 0 && (
-            <span style={{ background: "#c8781e", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.pendingPr} Pending Plant Head
-            </span>
-          )}
-        </button>
+        {allowedTabs.includes("PR") && (
+          <button
+            onClick={() => setActiveTab("PR")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "PR" ? "3px solid #1e4e5c" : "3px solid transparent",
+              background: activeTab === "PR" ? "#f5f7f8" : "transparent",
+              color: activeTab === "PR" ? "#1e4e5c" : "var(--ink-soft)",
+              fontWeight: activeTab === "PR" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>📝 1. Requisitions (PR)</span>
+            {stats.pendingPr > 0 && (
+              <span style={{ background: "#c8781e", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.pendingPr} Pending Plant Head
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("PO")}
-          style={{
-            padding: "12px 18px",
-            border: "none",
-            borderBottom: activeTab === "PO" ? "3px solid #1e4e5c" : "3px solid transparent",
-            background: activeTab === "PO" ? "#f5f7f8" : "transparent",
-            color: activeTab === "PO" ? "#1e4e5c" : "var(--ink-soft)",
-            fontWeight: activeTab === "PO" ? 700 : 600,
-            fontSize: 13,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span>🏷️ 2. Purchase Orders (PO)</span>
-          {stats.pendingCEOApproval > 0 && (
-            <span style={{ background: "#61407e", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.pendingCEOApproval} Pending CEO
-            </span>
-          )}
-          {stats.approvedByCEO > 0 && (
-            <span style={{ background: "#2e7d32", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.approvedByCEO} Ready to Place
-            </span>
-          )}
-        </button>
+        {allowedTabs.includes("PO") && (
+          <button
+            onClick={() => setActiveTab("PO")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "PO" ? "3px solid #1e4e5c" : "3px solid transparent",
+              background: activeTab === "PO" ? "#f5f7f8" : "transparent",
+              color: activeTab === "PO" ? "#1e4e5c" : "var(--ink-soft)",
+              fontWeight: activeTab === "PO" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>🏷️ 2. Purchase Orders (PO)</span>
+            {stats.pendingCEOApproval > 0 && (
+              <span style={{ background: "#61407e", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.pendingCEOApproval} Pending CEO
+              </span>
+            )}
+            {stats.approvedByCEO > 0 && (
+              <span style={{ background: "#2e7d32", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.approvedByCEO} Ready to Place
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("GRN")}
-          style={{
-            padding: "12px 18px",
-            border: "none",
-            borderBottom: activeTab === "GRN" ? "3px solid #1e4e5c" : "3px solid transparent",
-            background: activeTab === "GRN" ? "#f5f7f8" : "transparent",
-            color: activeTab === "GRN" ? "#1e4e5c" : "var(--ink-soft)",
-            fontWeight: activeTab === "GRN" ? 700 : 600,
-            fontSize: 13,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span>📥 3. Stores GRN &amp; Payments</span>
-          {stats.pendingPayment > 0 && (
-            <span style={{ background: "#8a5a12", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.pendingPayment} Pending Payment
-            </span>
-          )}
-        </button>
+        {allowedTabs.includes("GRN") && (
+          <button
+            onClick={() => setActiveTab("GRN")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "GRN" ? "3px solid #1e4e5c" : "3px solid transparent",
+              background: activeTab === "GRN" ? "#f5f7f8" : "transparent",
+              color: activeTab === "GRN" ? "#1e4e5c" : "var(--ink-soft)",
+              fontWeight: activeTab === "GRN" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>📥 3. Stores GRN &amp; Payments</span>
+            {stats.pendingPayment > 0 && (
+              <span style={{ background: "#8a5a12", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.pendingPayment} Pending Payment
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("QA")}
-          style={{
-            padding: "12px 18px",
-            border: "none",
-            borderBottom: activeTab === "QA" ? "3px solid #1e4e5c" : "3px solid transparent",
-            background: activeTab === "QA" ? "#f5f7f8" : "transparent",
-            color: activeTab === "QA" ? "#1e4e5c" : "var(--ink-soft)",
-            fontWeight: activeTab === "QA" ? 700 : 600,
-            fontSize: 13,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span>🔬 4. TMS QA Inspection</span>
-          {stats.pendingGrnQa > 0 && (
-            <span style={{ background: "#2e7d5b", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.pendingGrnQa}
-            </span>
-          )}
-        </button>
+        {allowedTabs.includes("QA") && (
+          <button
+            onClick={() => setActiveTab("QA")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "QA" ? "3px solid #1e4e5c" : "3px solid transparent",
+              background: activeTab === "QA" ? "#f5f7f8" : "transparent",
+              color: activeTab === "QA" ? "#1e4e5c" : "var(--ink-soft)",
+              fontWeight: activeTab === "QA" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>🔬 4. TMS QA Inspection</span>
+            {stats.pendingGrnQa > 0 && (
+              <span style={{ background: "#2e7d5b", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.pendingGrnQa}
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("ENGRAVING")}
-          style={{
-            padding: "12px 18px",
-            border: "none",
-            borderBottom: activeTab === "ENGRAVING" ? "3px solid #1e4e5c" : "3px solid transparent",
-            background: activeTab === "ENGRAVING" ? "#f5f7f8" : "transparent",
-            color: activeTab === "ENGRAVING" ? "#1e4e5c" : "var(--ink-soft)",
-            fontWeight: activeTab === "ENGRAVING" ? 700 : 600,
-            fontSize: 13,
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span>⚡ 5. Shank Engraving &amp; Master Inward</span>
-          {stats.readyToCommit > 0 && (
-            <span style={{ background: "#1f6a4a", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
-              {stats.readyToCommit} Ready
-            </span>
-          )}
-        </button>
+        {allowedTabs.includes("ENGRAVING") && (
+          <button
+            onClick={() => setActiveTab("ENGRAVING")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "ENGRAVING" ? "3px solid #1e4e5c" : "3px solid transparent",
+              background: activeTab === "ENGRAVING" ? "#f5f7f8" : "transparent",
+              color: activeTab === "ENGRAVING" ? "#1e4e5c" : "var(--ink-soft)",
+              fontWeight: activeTab === "ENGRAVING" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>⚡ 5. Shank Engraving &amp; Master Inward</span>
+            {stats.readyToCommit > 0 && (
+              <span style={{ background: "#1f6a4a", color: "#fff", fontSize: 11, padding: "1px 7px", borderRadius: 10, fontWeight: 700 }}>
+                {stats.readyToCommit} Ready
+              </span>
+            )}
+          </button>
+        )}
 
-        {isAdmin && (
+        {allowedTabs.includes("NOTIFICATIONS") && (
           <button
             onClick={() => setActiveTab("NOTIFICATIONS")}
             style={{
@@ -1464,7 +1732,7 @@ export default function P2PConsole({
         <div className="panel">
           <div className="panel-head">
             <span>Purchase Requisitions (PR) Register ({prs.length})</span>
-            {isEngineerOrManager && (
+            {canRaisePR && (
               <button
                 onClick={() => {
                   resetPRForm();
@@ -1473,7 +1741,7 @@ export default function P2PConsole({
                 className="btn"
                 style={{ fontSize: 12, padding: "5px 12px" }}
               >
-                + Raise New PR (Admin / Manager)
+                + Raise New PR
               </button>
             )}
           </div>
@@ -1652,7 +1920,7 @@ export default function P2PConsole({
                       <td className="right">
                         <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                           {/* Plant Head Approval Buttons */}
-                          {pr.status === "PENDING_APPROVAL" && isPlantHead && (
+                          {pr.status === "PENDING_APPROVAL" && canAuthorizePR && (
                             <>
                               <button
                                 onClick={() => openPRReview(pr)}
@@ -1710,7 +1978,7 @@ export default function P2PConsole({
 
                           {/* Accounts Team Convert to PO Button */}
                           {pr.status === "APPROVED" && (
-                            isAccounts ? (
+                            canCreatePO ? (
                               <button
                                 onClick={() => startPOFromPR(pr)}
                                 style={{
@@ -1753,7 +2021,7 @@ export default function P2PConsole({
         <div className="panel">
           <div className="panel-head">
             <span>Purchase Orders (PO) Register ({pos.length})</span>
-            {isAccounts && (
+            {canCreatePO && (
               <button
                 onClick={openNewPOModal}
                 className="btn"
@@ -1891,7 +2159,7 @@ export default function P2PConsole({
                         <td className="right">
                           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
                             {/* CEO & MD Approval Gate */}
-                            {po.status === "PENDING_CEO_APPROVAL" && isCEOorMD && (
+                            {po.status === "PENDING_CEO_APPROVAL" && canApprovePO && (
                               <>
                                 <button
                                   onClick={() => openCEOReview(po)}
@@ -1948,7 +2216,7 @@ export default function P2PConsole({
                             )}
 
                             {/* Accounts: Order Placed Action */}
-                            {po.status === "APPROVED_BY_CEO" && isAccounts && (
+                            {po.status === "APPROVED_BY_CEO" && canPlacePO && (
                               <button
                                 onClick={() => handleOrderPlaced(po.id)}
                                 style={{
@@ -1968,7 +2236,7 @@ export default function P2PConsole({
                             )}
 
                             {/* Stores Team: Inward GRN Action */}
-                            {["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED"].includes(po.status) && balance > 0 && isStores && (
+                            {["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED"].includes(po.status) && balance > 0 && canInwardGRN && (
                               <button
                                 onClick={() => startGRNFromPO(po)}
                                 style={{
@@ -2003,7 +2271,7 @@ export default function P2PConsole({
           <div className="panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <span>Stores Goods Receipt Notes (GRN) &amp; Accounts Payment ({grns.length})</span>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {isStores && (
+              {canInwardGRN && (
                 <button
                   onClick={() => {
                     if (activePoList.length > 0) {
@@ -2020,7 +2288,7 @@ export default function P2PConsole({
                   📥 + Record Inward GRN (Stores)
                 </button>
               )}
-              {isAccounts && unpaidGrnList.length > 0 && (
+              {canRecordPayment && unpaidGrnList.length > 0 && (
                 <button
                   onClick={() => {
                     openPaymentModal(unpaidGrnList[0]);
@@ -2064,7 +2332,7 @@ export default function P2PConsole({
                       <div style={{ marginBottom: 12 }}>
                         No goods receipt notes recorded yet. Stores team inwards tools against approved/placed POs.
                       </div>
-                      {isStores && activePoList.length > 0 && (
+                      {canInwardGRN && activePoList.length > 0 && (
                         <button
                           onClick={() => {
                             setGrnPoId(activePoList[0]?.id || null);
@@ -2117,7 +2385,7 @@ export default function P2PConsole({
                       <td className="right">
                         <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
                           {/* Accounts Record Payment */}
-                          {grn.payment_status !== "PAYMENT_DONE" && isAccounts && (
+                          {grn.payment_status !== "PAYMENT_DONE" && canRecordPayment && (
                             <button
                               onClick={() => openPaymentModal(grn)}
                               style={{
@@ -2136,7 +2404,7 @@ export default function P2PConsole({
                           )}
 
                           {/* TMS Manager Inspect QA */}
-                          {grn.status === "PENDING_QA" && isTMSManager && (
+                          {grn.status === "PENDING_QA" && canConductQA && (
                             <button
                               onClick={() => startQAFromGRN(grn)}
                               style={{
@@ -2169,7 +2437,7 @@ export default function P2PConsole({
         <div className="panel">
           <div className="panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <span>Technical QA Inspection Register (TMS QA / Inward Head) ({qas.length})</span>
-            {isTMSManager && (
+            {canConductQA && (
               <button
                 onClick={() => {
                   if (pendingGrnList.length > 0) {
@@ -2256,7 +2524,7 @@ export default function P2PConsole({
                       <div style={{ marginBottom: 12 }}>
                         No QA inspections recorded yet. TMS Manager conducts inspections from inwarded GRNs.
                       </div>
-                      {isTMSManager && pendingGrnList.length > 0 && (
+                      {canConductQA && pendingGrnList.length > 0 && (
                         <button
                           onClick={() => startQAFromGRN(pendingGrnList[0])}
                           className="btn"
@@ -2437,7 +2705,7 @@ export default function P2PConsole({
                               </span>
                             ) : (
                               <>
-                                {eng.status === "PENDING_ENGRAVING" && isEngineerOrManager && (
+                                {eng.status === "PENDING_ENGRAVING" && canEngrave && (
                                   <button
                                     onClick={() => handleEngravingAction(eng.id, "mark_engraved")}
                                     style={{
@@ -2455,7 +2723,7 @@ export default function P2PConsole({
                                   </button>
                                 )}
 
-                                {eng.status === "ENGRAVED" && isEngineerOrManager && (
+                                {eng.status === "ENGRAVED" && canEngrave && (
                                   <button
                                     onClick={() => handleEngravingAction(eng.id, "commit_to_master")}
                                     style={{

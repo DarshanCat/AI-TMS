@@ -364,6 +364,7 @@ export default function UsersClient({
                             <option value="stores">Stores 📦 (GRN Inward)</option>
                             <option value="tms_manager">TMS Manager 🔬 (QA Sign-off)</option>
                             <option value="engineer">Engineer ⚡ (Laser Engraving)</option>
+                            <option value="ceo">CEO / MD 👔 (PO Approval)</option>
                             <option value="admin">Admin 🛠️</option>
                             {isSuperAdmin && (
                               <option value="super_admin">Super Admin 👑 (CEO / MD)</option>
