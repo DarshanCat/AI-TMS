@@ -41,6 +41,20 @@ interface POLineItem {
   notes?: string;
 }
 
+export interface PRLineItem {
+  id?: number;
+  pr_id?: number;
+  tool_id: string;
+  tool_name?: string;
+  qty: number;
+  unit_price: number;
+  total_price?: number;
+  notes?: string;
+  tool_type?: string;
+  tool_brand?: string;
+  current_avail?: number;
+}
+
 interface PRItem {
   id: number;
   pr_no: string;
@@ -66,6 +80,11 @@ interface PRItem {
   expected_life: number;
   current_avail: number;
   current_inuse: number;
+  vendor_name?: string | null;
+  quotation_no?: string | null;
+  quotation_date?: string | null;
+  total_estimated_value?: number;
+  items?: PRLineItem[];
 }
 
 interface POItem {
@@ -244,18 +263,52 @@ export default function P2PConsole({
   // Cached Master Tools for quick dropdowns
   const [masterToolOptions, setMasterToolOptions] = useState<ToolMasterItem[]>([]);
 
-  // PR Form
-  const [toolQuery, setToolQuery] = useState("");
-  const [toolMatches, setToolMatches] = useState<ToolMasterItem[]>([]);
-  const [selectedTool, setSelectedTool] = useState<ToolMasterItem | null>(null);
-  const [isSearchingTools, setIsSearchingTools] = useState(false);
-  const [prQty, setPrQty] = useState(1);
+  // PR Form (Single Vendor, Quotation Details & Multi-Tool Lines)
+  const [prVendorName, setPrVendorName] = useState("");
+  const [prQuotationNo, setPrQuotationNo] = useState("");
+  const [prQuotationDate, setPrQuotationDate] = useState("");
   const [prPriority, setPrPriority] = useState("Normal");
   const [prRequiredDate, setPrRequiredDate] = useState("");
   const [prReason, setPrReason] = useState("");
   const [prDescription, setPrDescription] = useState("");
   const [prAttachments, setPrAttachments] = useState<AttachmentItem[]>([]);
   const [isUploadingPRAttachment, setIsUploadingPRAttachment] = useState(false);
+  const [prLines, setPrLines] = useState<Array<{
+    lineId: string;
+    tool_id: string;
+    tool_name: string;
+    qty: number;
+    unit_price: number;
+    notes: string;
+  }>>([
+    {
+      lineId: "prline-1",
+      tool_id: "",
+      tool_name: "",
+      qty: 1,
+      unit_price: 0,
+      notes: "",
+    }
+  ]);
+
+  // Autocomplete known vendors from master tools and existing PRs
+  const knownVendors = useMemo(() => {
+    const vendors = new Set<string>();
+    for (const t of masterToolOptions) {
+      if (t.default_vendor?.trim()) vendors.add(t.default_vendor.trim());
+    }
+    for (const p of prs) {
+      if (p.vendor_name?.trim()) vendors.add(p.vendor_name.trim());
+    }
+    return Array.from(vendors).sort();
+  }, [masterToolOptions, prs]);
+
+  // Legacy single-tool fallbacks
+  const [toolQuery, setToolQuery] = useState("");
+  const [toolMatches, setToolMatches] = useState<ToolMasterItem[]>([]);
+  const [selectedTool, setSelectedTool] = useState<ToolMasterItem | null>(null);
+  const [isSearchingTools, setIsSearchingTools] = useState(false);
+  const [prQty, setPrQty] = useState(1);
 
   // PO Form (Accounts creates with Multi-Line Items)
   const [poPrId, setPoPrId] = useState<number | null>(null);
@@ -407,16 +460,85 @@ export default function P2PConsole({
     return () => clearTimeout(timer);
   }, [toolQuery]);
 
+  // PR Line Management Helpers
+  const addPRLine = () => {
+    setPrLines((prev) => [
+      ...prev,
+      {
+        lineId: "prline-" + Date.now() + "-" + Math.random().toString(36).substr(2, 4),
+        tool_id: "",
+        tool_name: "",
+        qty: 1,
+        unit_price: 0,
+        notes: "",
+      }
+    ]);
+  };
+
+  const updatePRLine = (index: number, field: string, value: any) => {
+    setPrLines((prev) => {
+      const updated = [...prev];
+      (updated[index] as any)[field] = value;
+      return updated;
+    });
+  };
+
+  const removePRLine = (index: number) => {
+    if (prLines.length <= 1) return;
+    setPrLines((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const resetPRForm = () => {
+    setPrVendorName("");
+    setPrQuotationNo("");
+    setPrQuotationDate("");
+    setPrPriority("Normal");
+    setPrRequiredDate("");
+    setPrReason("");
+    setPrDescription("");
+    setPrAttachments([]);
+    setPrLines([
+      {
+        lineId: "prline-1",
+        tool_id: "",
+        tool_name: "",
+        qty: 1,
+        unit_price: 0,
+        notes: "",
+      }
+    ]);
+    setSelectedTool(null);
+    setToolQuery("");
+  };
+
   // Raise PR Submit (Admin / Manager)
   const handleRaisePR = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTool) {
-      setMsg({ ok: false, text: "Please search and select a verified Tool from Tool Master." });
+    const vendor = prVendorName.trim();
+    if (!vendor) {
+      setMsg({ ok: false, text: "Please enter or select the Supplier / Vendor Name." });
       return;
     }
-    if (prQty <= 0) {
-      setMsg({ ok: false, text: "Requisition quantity must be at least 1." });
+
+    if (prLines.length === 0) {
+      setMsg({ ok: false, text: "Please add at least one tool line item." });
       return;
+    }
+
+    for (let i = 0; i < prLines.length; i++) {
+      const line = prLines[i];
+      if (!line.tool_id.trim()) {
+        setMsg({ ok: false, text: `Line #${i + 1}: Please select a Tool ID from Tool Master.` });
+        return;
+      }
+      if (!line.qty || line.qty <= 0) {
+        setMsg({ ok: false, text: `Line #${i + 1}: Requisition quantity must be at least 1.` });
+        return;
+      }
+      if (line.unit_price < 0) {
+        setMsg({ ok: false, text: `Line #${i + 1}: Pricing / unit cannot be negative.` });
+        return;
+      }
     }
 
     setLoading(true);
@@ -426,26 +548,32 @@ export default function P2PConsole({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tool_id: selectedTool.tool_id,
-          qty: prQty,
+          vendor_name: vendor,
+          quotation_no: prQuotationNo.trim(),
+          quotation_date: prQuotationDate || null,
           required_date: prRequiredDate || null,
           priority: prPriority,
-          reason: prReason,
-          description: prDescription,
+          reason: prReason.trim(),
+          description: prDescription.trim(),
           attachments: prAttachments,
+          items: prLines.map((line) => ({
+            tool_id: line.tool_id.trim(),
+            tool_name: line.tool_name.trim(),
+            qty: Number(line.qty) || 1,
+            unit_price: Number(line.unit_price) || 0,
+            notes: line.notes.trim(),
+          })),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to create PR");
 
-      setMsg({ ok: true, text: "Requisition raised! Pending Plant Head approval." });
+      setMsg({
+        ok: true,
+        text: `Requisition ${data.pr?.pr_no || ""} raised for ${vendor}! Notification dispatched to Plant Head for approval.`
+      });
       setShowPRModal(false);
-      setSelectedTool(null);
-      setToolQuery("");
-      setPrQty(1);
-      setPrReason("");
-      setPrDescription("");
-      setPrAttachments([]);
+      resetPRForm();
       refreshData();
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
@@ -529,26 +657,48 @@ export default function P2PConsole({
   // Open PO modal from approved PR (Accounts team)
   const startPOFromPR = (pr: PRItem) => {
     setPoPrId(pr.id);
-    setPoVendorName(pr.default_vendor || "");
+    setPoVendorName(pr.vendor_name || pr.default_vendor || "");
     setPoVendorCode("");
     setPoDeliveryTerms("Door Delivery - Freight Paid");
-    setPoExpectedDelivery("");
-    setPoDescription(pr.description || pr.reason || "");
+    setPoExpectedDelivery(pr.required_date || "");
+    const quoteNote = pr.quotation_no
+      ? `Quote #${pr.quotation_no}${pr.quotation_date ? ` dated ${pr.quotation_date}` : ""}`
+      : "";
+    const combinedDesc = [quoteNote, pr.description, pr.reason].filter(Boolean).join(" - ");
+    setPoDescription(combinedDesc);
     setPoAttachments(pr.attachments || []);
-    setPoLines([
-      {
-        lineId: "line-" + Date.now(),
-        pr_id: pr.id,
-        pr_no: pr.pr_no,
-        tool_id: pr.tool_id,
-        tool_name: pr.tool_name,
-        qty: pr.qty,
-        unit_price: pr.default_price || 0,
-        vendor_rated_life: pr.expected_life > 0 ? pr.expected_life : 60,
-        life_uom: "Meters",
-        notes: pr.description || pr.reason || "",
-      }
-    ]);
+
+    if (pr.items && pr.items.length > 0) {
+      setPoLines(
+        pr.items.map((it, idx) => ({
+          lineId: "line-" + Date.now() + "-" + idx,
+          pr_id: pr.id,
+          pr_no: pr.pr_no,
+          tool_id: it.tool_id,
+          tool_name: it.tool_name || it.tool_id,
+          qty: it.qty || 1,
+          unit_price: Number(it.unit_price) || 0,
+          vendor_rated_life: 60,
+          life_uom: "Meters",
+          notes: it.notes || pr.reason || "",
+        }))
+      );
+    } else {
+      setPoLines([
+        {
+          lineId: "line-" + Date.now(),
+          pr_id: pr.id,
+          pr_no: pr.pr_no,
+          tool_id: pr.tool_id,
+          tool_name: pr.tool_name,
+          qty: pr.qty,
+          unit_price: pr.default_price || 0,
+          vendor_rated_life: pr.expected_life > 0 ? pr.expected_life : 60,
+          life_uom: "Meters",
+          notes: pr.description || pr.reason || "",
+        }
+      ]);
+    }
     setShowPOModal(true);
   };
 
@@ -942,10 +1092,7 @@ export default function P2PConsole({
           {isEngineerOrManager && (
             <button
               onClick={() => {
-                setSelectedTool(null);
-                setToolQuery("");
-                setPrQty(1);
-                setPrReason("");
+                resetPRForm();
                 setShowPRModal(true);
               }}
               style={{
@@ -1316,10 +1463,7 @@ export default function P2PConsole({
             {isEngineerOrManager && (
               <button
                 onClick={() => {
-                  setSelectedTool(null);
-                  setToolQuery("");
-                  setPrQty(1);
-                  setPrReason("");
+                  resetPRForm();
                   setShowPRModal(true);
                 }}
                 className="btn"
@@ -1335,9 +1479,10 @@ export default function P2PConsole({
               <thead>
                 <tr>
                   <th>PR #</th>
-                  <th>Tool ID</th>
-                  <th>Tool Name &amp; Category</th>
-                  <th className="num">Req Qty</th>
+                  <th>Supplier / Vendor &amp; Quote</th>
+                  <th>Tools Requested</th>
+                  <th className="num">Total Qty</th>
+                  <th className="num">Est. Value (₹)</th>
                   <th>Priority</th>
                   <th>Raised By</th>
                   <th>Status &amp; Approver</th>
@@ -1347,11 +1492,14 @@ export default function P2PConsole({
               <tbody>
                 {prs.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: "center", padding: 36, color: "var(--ink-soft)" }}>
+                    <td colSpan={9} style={{ textAlign: "center", padding: 36, color: "var(--ink-soft)" }}>
                       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>No purchase requisitions raised yet.</div>
                       <div style={{ fontSize: 13, marginBottom: 16 }}>Click below to raise your first requisition for any registered tool in the master.</div>
                       <button
-                        onClick={() => setShowPRModal(true)}
+                        onClick={() => {
+                          resetPRForm();
+                          setShowPRModal(true);
+                        }}
                         className="btn"
                         style={{ margin: "0 auto" }}
                       >
@@ -1360,55 +1508,104 @@ export default function P2PConsole({
                     </td>
                   </tr>
                 ) : (
-                  prs.map((pr) => (
-                    <tr key={pr.id}>
-                      <td className="id" style={{ fontWeight: 700, color: "#1e4e5c" }}>{pr.pr_no}</td>
-                      <td className="id" style={{ fontWeight: 700 }}>{pr.tool_id}</td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{pr.tool_name}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                          Type: {pr.tool_type} {pr.tool_brand ? `(${pr.tool_brand})` : ""} · Store Avail: <strong>{pr.current_avail}</strong>
-                        </div>
-                        {pr.reason && (
-                          <div style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
-                            <span style={{ fontWeight: 600 }}>Reason:</span> {pr.reason}
+                  prs.map((pr) => {
+                    const totalQty = pr.items && pr.items.length > 1
+                      ? pr.items.reduce((s, it) => s + (Number(it.qty) || 0), 0)
+                      : pr.qty;
+                    const estValue = Number(
+                      pr.total_estimated_value ||
+                      (pr.items?.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unit_price) || 0), 0)) ||
+                      (pr.qty * (pr.default_price || 0))
+                    );
+
+                    return (
+                      <tr key={pr.id}>
+                        <td className="id" style={{ fontWeight: 700, color: "#1e4e5c" }}>{pr.pr_no}</td>
+                        <td>
+                          <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                            {pr.vendor_name || pr.default_vendor || "General Tooling"}
                           </div>
-                        )}
-                        {pr.description && (
-                          <div style={{ fontSize: 11, color: "#1e4e5c", marginTop: 2, background: "#f8fafc", border: "1px solid #e2e8f0", padding: "2px 6px", borderRadius: 4, display: "inline-block" }}>
-                            📝 {pr.description.length > 55 ? pr.description.slice(0, 55) + "..." : pr.description}
-                          </div>
-                        )}
-                        {pr.attachments && pr.attachments.length > 0 && (
-                          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                            {pr.attachments.map((att) => (
-                              <a
-                                key={att.id}
-                                href={att.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  color: "#047857",
-                                  background: "#dcfce7",
-                                  border: "1px solid #86efac",
-                                  borderRadius: 4,
-                                  padding: "2px 6px",
-                                  textDecoration: "none",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 3,
-                                }}
-                                title={`Click to view/download ${att.name}`}
-                              >
-                                📎 {att.name}
-                              </a>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className="num" style={{ fontWeight: 700, fontSize: 14 }}>{pr.qty}</td>
+                          {pr.quotation_no ? (
+                            <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 2 }}>
+                              Quote: <strong>{pr.quotation_no}</strong>
+                              {pr.quotation_date ? ` (${new Date(pr.quotation_date).toLocaleDateString()})` : ""}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 2 }}>
+                              No Quotation #
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          {pr.items && pr.items.length > 1 ? (
+                            <div>
+                              <div style={{ display: "inline-block", background: "#e0f2fe", color: "#0369a1", border: "1px solid #bae6fd", borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
+                                📦 {pr.items.length} Tool Lines
+                              </div>
+                              <div style={{ fontSize: 11, color: "#334155", lineHeight: 1.35 }}>
+                                {pr.items.slice(0, 3).map((it, idx) => (
+                                  <div key={idx}>
+                                    • <strong style={{ color: "#1e4e5c" }}>{it.tool_id}</strong> ({it.qty} pcs @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
+                                  </div>
+                                ))}
+                                {pr.items.length > 3 && (
+                                  <div style={{ fontSize: 10, color: "var(--ink-soft)" }}>+ {pr.items.length - 3} more tools...</div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <div style={{ fontWeight: 600 }}>{pr.tool_name || pr.tool_id}</div>
+                              <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                                <strong style={{ color: "#1e4e5c" }}>{pr.tool_id}</strong> {pr.tool_type ? `· ${pr.tool_type}` : ""}
+                                {pr.current_avail !== undefined ? ` · Store Avail: ${pr.current_avail}` : ""}
+                              </div>
+                            </div>
+                          )}
+
+                          {pr.reason && (
+                            <div style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
+                              <span style={{ fontWeight: 600 }}>Reason:</span> {pr.reason}
+                            </div>
+                          )}
+                          {pr.description && (
+                            <div style={{ fontSize: 11, color: "#1e4e5c", marginTop: 2, background: "#f8fafc", border: "1px solid #e2e8f0", padding: "2px 6px", borderRadius: 4, display: "inline-block" }}>
+                              📝 {pr.description.length > 55 ? pr.description.slice(0, 55) + "..." : pr.description}
+                            </div>
+                          )}
+                          {pr.attachments && pr.attachments.length > 0 && (
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                              {pr.attachments.map((att) => (
+                                <a
+                                  key={att.id}
+                                  href={att.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    color: "#047857",
+                                    background: "#dcfce7",
+                                    border: "1px solid #86efac",
+                                    borderRadius: 4,
+                                    padding: "2px 6px",
+                                    textDecoration: "none",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 3,
+                                  }}
+                                  title={`Click to view/download ${att.name}`}
+                                >
+                                  📎 {att.name}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="num" style={{ fontWeight: 700, fontSize: 14 }}>{totalQty}</td>
+                        <td className="num" style={{ fontWeight: 700, fontSize: 13, color: "#0f766e" }}>
+                          ₹{estValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </td>
                       <td>
                         <span
                           className={`chip ${
@@ -1538,7 +1735,8 @@ export default function P2PConsole({
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -2148,17 +2346,22 @@ export default function P2PConsole({
               background: "#ffffff",
               borderRadius: 8,
               padding: 24,
-              width: 580,
-              maxWidth: "100%",
+              width: 860,
+              maxWidth: "98%",
               boxShadow: "0 10px 30px rgba(0,0,0,0.25)",
-              maxHeight: "90vh",
+              maxHeight: "92vh",
               overflowY: "auto",
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#1e4e5c" }}>
-                📝 Raise Purchase Requisition (PR)
-              </h2>
+              <div>
+                <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#1e4e5c" }}>
+                  📝 Raise Purchase Requisition (PR)
+                </h2>
+                <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
+                  Single Supplier Requisition: Specify vendor quotation details and add multiple tool lines.
+                </div>
+              </div>
               <button
                 onClick={() => setShowPRModal(false)}
                 style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
@@ -2172,172 +2375,277 @@ export default function P2PConsole({
                 background: "#e8f0fe",
                 border: "1px solid #c2d7fa",
                 borderRadius: 6,
-                padding: "8px 12px",
+                padding: "10px 14px",
                 fontSize: 12,
                 color: "#174ea6",
                 marginBottom: 16,
+                lineHeight: 1.45,
               }}
             >
-              <strong>Approval Chain:</strong> Requisitions raised by Admin or Manager route to the <strong>Plant Head</strong> for authorization before Accounts generates the PO.
+              <strong>Supplier Rule &amp; Approval Flow:</strong> A single PR is raised for <strong>one Supplier / Vendor</strong> (e.g. CERATIZET, Widia, Aayudh). For that vendor, you can add <strong>multiple tool lines</strong> from their quotation. If you need tools from different vendors, raise separate PRs per vendor. Requisitions route to <strong>Plant Head</strong> for authorization, then <strong>Accounts</strong> converts them to a PO.
             </div>
 
             <form onSubmit={handleRaisePR}>
-              {/* Tool Search & Selection */}
-              <div style={{ marginBottom: 14, position: "relative" }}>
-                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                  Search Tool in Master (Tool ID or Description) *
-                </label>
-                <input
-                  className="input"
-                  placeholder="Type to search (e.g. DRILL, END MILL, T01, SC...)"
-                  value={toolQuery}
-                  onChange={(e) => {
-                    setToolQuery(e.target.value);
-                    if (selectedTool && e.target.value !== selectedTool.tool_id) {
-                      setSelectedTool(null);
-                    }
-                  }}
-                  required
-                />
-                {isSearchingTools && (
-                  <div style={{ position: "absolute", right: 10, top: 32, fontSize: 11, color: "var(--ink-soft)" }}>
-                    Searching...
+              {/* SECTION 1: Supplier & Quotation Details */}
+              <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 14, marginBottom: 16 }}>
+                <div style={{ fontSize: 12, fontWeight: 800, color: "#1e4e5c", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 10 }}>
+                  1. Supplier / Vendor &amp; Quotation Details
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Supplier / Vendor Name *
+                    </label>
+                    <input
+                      list="known-pr-vendors"
+                      className="input"
+                      placeholder="e.g. CERATIZET, Widia, Kennametal..."
+                      value={prVendorName}
+                      onChange={(e) => setPrVendorName(e.target.value)}
+                      required
+                      style={{ fontWeight: 600 }}
+                    />
+                    <datalist id="known-pr-vendors">
+                      {knownVendors.map((v) => (
+                        <option key={v} value={v} />
+                      ))}
+                    </datalist>
                   </div>
-                )}
 
-                {/* Dropdown Results */}
-                {toolMatches.length > 0 && !selectedTool && (
-                  <div
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Quotation Number
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="e.g. QT-2026-094"
+                      value={prQuotationNo}
+                      onChange={(e) => setPrQuotationNo(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Quotation Date
+                    </label>
+                    <input
+                      type="date"
+                      className="input"
+                      value={prQuotationDate}
+                      onChange={(e) => setPrQuotationDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr", gap: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Priority</label>
+                    <select
+                      className="select"
+                      value={prPriority}
+                      onChange={(e) => setPrPriority(e.target.value)}
+                    >
+                      <option value="Normal">Normal</option>
+                      <option value="High">High</option>
+                      <option value="Urgent">Urgent</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Required By Date
+                    </label>
+                    <input
+                      type="date"
+                      className="input"
+                      value={prRequiredDate}
+                      onChange={(e) => setPrRequiredDate(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Reason / Production Line
+                    </label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="e.g. Line 2 Machining buffer low"
+                      value={prReason}
+                      onChange={(e) => setPrReason(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 2: Tool Line Items for this Supplier */}
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <label style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    📦 Tool Line Items for this Supplier ({prLines.length})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addPRLine}
                     style={{
-                      position: "absolute",
-                      left: 0,
-                      right: 0,
-                      top: "100%",
-                      zIndex: 20,
-                      background: "#fff",
-                      border: "1px solid #d3d9de",
-                      borderRadius: 6,
-                      boxShadow: "0 6px 18px rgba(0,0,0,0.15)",
-                      maxHeight: 220,
-                      overflowY: "auto",
-                      marginTop: 2,
+                      background: "#e0f2fe",
+                      color: "#0369a1",
+                      border: "1px solid #bae6fd",
+                      borderRadius: 4,
+                      padding: "5px 12px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
                     }}
                   >
-                    {toolMatches.map((tool) => (
-                      <div
-                        key={tool.tool_id}
-                        onClick={() => {
-                          setSelectedTool(tool);
-                          setToolQuery(tool.tool_id);
-                          setToolMatches([]);
-                        }}
-                        style={{
-                          padding: "10px 12px",
-                          borderBottom: "1px solid #f0f0f0",
-                          cursor: "pointer",
-                          fontSize: 12,
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = "#f5f7f8")}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = "#fff")}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
-                          <span style={{ color: "#1e4e5c" }}>{tool.tool_id}</span>
-                          <span style={{ color: "#2e7d32" }}>Store Avail: {tool.current_avail}</span>
-                        </div>
-                        <div style={{ color: "var(--ink)", marginTop: 2 }}>{tool.name}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                          Type: {tool.type} {tool.brand ? `· ${tool.brand}` : ""} · Loc: {tool.storage_location || "Store"}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    + Add Another Tool for this Supplier
+                  </button>
+                </div>
 
-              {/* Selected Tool Info Banner */}
-              {selectedTool && (
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
+                        <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
+                        <th style={{ padding: "8px 10px", width: "38%" }}>Master Tool ID &amp; Specs *</th>
+                        <th style={{ padding: "8px 10px", width: "14%" }}>Req Qty *</th>
+                        <th style={{ padding: "8px 10px", width: "18%" }}>Pricing / Unit (₹) *</th>
+                        <th style={{ padding: "8px 10px", width: "18%", textAlign: "right" }}>Subtotal (₹)</th>
+                        <th style={{ padding: "8px 10px", width: "8%", textAlign: "center" }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {prLines.map((line, idx) => {
+                        const lineSubtotal = (Number(line.qty) || 0) * (Number(line.unit_price) || 0);
+                        const matchedTool = masterToolOptions.find(
+                          (m) => m.tool_id.toLowerCase() === line.tool_id.toLowerCase()
+                        );
+                        return (
+                          <tr key={line.lineId} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                            <td style={{ padding: "8px 10px", color: "var(--ink-soft)", fontWeight: 700 }}>
+                              {idx + 1}
+                            </td>
+                            <td style={{ padding: "8px 10px" }}>
+                              <input
+                                list={`pr-tool-datalist-${idx}`}
+                                className="input"
+                                placeholder="Type or select Tool ID (e.g. DRILL-001)"
+                                value={line.tool_id}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  const matched = masterToolOptions.find(
+                                    (m) => m.tool_id.toLowerCase() === val.toLowerCase()
+                                  );
+                                  updatePRLine(idx, "tool_id", val);
+                                  if (matched) {
+                                    updatePRLine(idx, "tool_name", matched.name);
+                                    if (!line.unit_price && matched.default_price) {
+                                      updatePRLine(idx, "unit_price", matched.default_price);
+                                    }
+                                    if (!prVendorName && matched.default_vendor) {
+                                      setPrVendorName(matched.default_vendor);
+                                    }
+                                  }
+                                }}
+                                style={{ padding: "6px 8px", fontSize: 12, fontWeight: 600 }}
+                                required
+                              />
+                              <datalist id={`pr-tool-datalist-${idx}`}>
+                                {masterToolOptions.map((t) => (
+                                  <option key={t.tool_id} value={t.tool_id}>
+                                    {t.name} ({t.type}) {t.default_price ? `· ₹${t.default_price}` : ""} {t.default_vendor ? `· ${t.default_vendor}` : ""}
+                                  </option>
+                                ))}
+                              </datalist>
+
+                              {matchedTool && (
+                                <div style={{ fontSize: 11, color: "#475569", marginTop: 3 }}>
+                                  <span style={{ color: "#1e4e5c", fontWeight: 600 }}>{matchedTool.name}</span> ·
+                                  <span style={{ color: "#166534", marginLeft: 4 }}>Store Avail: {matchedTool.current_avail}</span> ·
+                                  <span style={{ color: "var(--ink-soft)", marginLeft: 4 }}>Bin: {matchedTool.storage_location || "Store"}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: "8px 10px" }}>
+                              <input
+                                type="number"
+                                min="1"
+                                className="input"
+                                value={line.qty}
+                                onChange={(e) => updatePRLine(idx, "qty", parseInt(e.target.value, 10) || 1)}
+                                style={{ padding: "6px 8px", fontSize: 12 }}
+                                required
+                              />
+                            </td>
+                            <td style={{ padding: "8px 10px" }}>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="input"
+                                placeholder="0.00"
+                                value={line.unit_price}
+                                onChange={(e) => updatePRLine(idx, "unit_price", parseFloat(e.target.value) || 0)}
+                                style={{ padding: "6px 8px", fontSize: 12 }}
+                                required
+                              />
+                            </td>
+                            <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                              ₹{lineSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            </td>
+                            <td style={{ padding: "8px 10px", textAlign: "center" }}>
+                              <button
+                                type="button"
+                                disabled={prLines.length <= 1}
+                                onClick={() => removePRLine(idx)}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: prLines.length <= 1 ? "#cbd5e1" : "#ef4444",
+                                  cursor: prLines.length <= 1 ? "not-allowed" : "pointer",
+                                  fontWeight: 700,
+                                  fontSize: 14,
+                                }}
+                                title={prLines.length <= 1 ? "Cannot remove last line" : "Remove line"}
+                              >
+                                ✕
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Grand Total Estimated Requisition Value Card */}
                 <div
                   style={{
-                    background: "#f5f7f8",
-                    border: "1px solid #d3d9de",
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
                     borderRadius: 6,
-                    padding: 12,
-                    marginBottom: 14,
-                    fontSize: 12,
+                    padding: "10px 16px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginTop: 10,
                   }}
                 >
-                  <div style={{ fontWeight: 700, color: "#1e4e5c", fontSize: 13 }}>
-                    ✓ {selectedTool.tool_id}
+                  <div style={{ fontSize: 12, color: "#166534" }}>
+                    Total Lines: <strong>{prLines.length}</strong> | Total Requisition Quantity:{" "}
+                    <strong>{prLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}</strong> pcs
                   </div>
-                  <div style={{ color: "var(--ink)", marginTop: 2 }}>{selectedTool.name}</div>
-                  <div style={{ color: "var(--ink-soft)", marginTop: 2 }}>
-                    Type: {selectedTool.type} {selectedTool.brand ? `· ${selectedTool.brand}` : ""} · Bin: {selectedTool.storage_location || "Main"}
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
+                    Grand Total Estimated Value: ₹
+                    {prLines
+                      .reduce((sum, l) => sum + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0)
+                      .toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                   </div>
-                  <div style={{ marginTop: 4, fontWeight: 600 }}>
-                    Current Store Avail: <span style={{ color: "#1b5e20" }}>{selectedTool.current_avail}</span> | In-Use: {selectedTool.current_inuse}
-                  </div>
-                </div>
-              )}
-
-              {/* Qty & Priority */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                    Requisition Quantity *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    className="input"
-                    value={prQty}
-                    onChange={(e) => setPrQty(parseInt(e.target.value, 10) || 1)}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Priority</label>
-                  <select
-                    className="select"
-                    value={prPriority}
-                    onChange={(e) => setPrPriority(e.target.value)}
-                  >
-                    <option value="Normal">Normal</option>
-                    <option value="High">High</option>
-                    <option value="Urgent">Urgent</option>
-                  </select>
                 </div>
               </div>
 
-              {/* Required Date & Reason */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                    Required By Date
-                  </label>
-                  <input
-                    type="date"
-                    className="input"
-                    value={prRequiredDate}
-                    onChange={(e) => setPrRequiredDate(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                    Reason / Production Line
-                  </label>
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="e.g. Line 2 Machining buffer low"
-                    value={prReason}
-                    onChange={(e) => setPrReason(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Detailed Technical Description & Specifications */}
+              {/* SECTION 3: Detailed Technical Specifications & Notes */}
               <div style={{ marginBottom: 14 }}>
                 <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
                   Detailed Description &amp; Technical Specifications
@@ -2352,17 +2660,22 @@ export default function P2PConsole({
                 />
               </div>
 
-              {/* File & Quotation Attachments */}
+              {/* SECTION 4: Quotation & Drawing Attachments */}
               <div style={{ marginBottom: 18, background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: 6, padding: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700, margin: 0, color: "#1e4e5c" }}>
-                    📎 Attach Quotations / Drawings (PDF, Images, Docs)
-                  </label>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, margin: 0, color: "#1e4e5c", display: "block" }}>
+                      📎 Attach Quotations / Drawings (PDF, Images, Docs)
+                    </label>
+                    <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                      Attached files are preserved and visible to Plant Head, Accounts &amp; CEO throughout authorization.
+                    </div>
+                  </div>
                   <label
                     style={{
                       background: "#1e4e5c",
                       color: "#fff",
-                      padding: "4px 10px",
+                      padding: "5px 12px",
                       borderRadius: 4,
                       fontSize: 11,
                       fontWeight: 700,
@@ -2390,8 +2703,8 @@ export default function P2PConsole({
                 </div>
 
                 {prAttachments.length === 0 ? (
-                  <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                    No files attached yet. You can attach vendor quotation PDFs, drawings, or technical spec sheets visible to Plant Head, Accounts &amp; CEO.
+                  <div style={{ fontSize: 11, color: "var(--ink-soft)", fontStyle: "italic" }}>
+                    No files attached yet. Attach vendor quotation PDF or technical drawing if available.
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -2910,202 +3223,306 @@ export default function P2PConsole({
       )}
 
       {/* ================= MODAL: PLANT HEAD PR REVIEW & APPROVAL ================= */}
-      {showPRReviewModal && selectedPRForReview && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.55)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: 16,
-          }}
-        >
+      {showPRReviewModal && selectedPRForReview && (() => {
+        const reviewItems = selectedPRForReview.items && selectedPRForReview.items.length > 0
+          ? selectedPRForReview.items
+          : [
+              {
+                tool_id: selectedPRForReview.tool_id,
+                tool_name: selectedPRForReview.tool_name,
+                qty: selectedPRForReview.qty,
+                unit_price: selectedPRForReview.default_price || 0,
+                total_price: (selectedPRForReview.qty || 1) * (selectedPRForReview.default_price || 0),
+                notes: selectedPRForReview.description || selectedPRForReview.reason || "",
+              }
+            ];
+
+        const reviewTotalValue = Number(
+          selectedPRForReview.total_estimated_value ||
+          reviewItems.reduce((sum, it) => sum + (Number(it.qty) || 0) * (Number(it.unit_price) || 0), 0)
+        );
+
+        const reviewTotalQty = reviewItems.reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
+
+        return (
           <div
             style={{
-              background: "#ffffff",
-              borderRadius: 8,
-              padding: 24,
-              width: 620,
-              maxWidth: "96%",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.25)",
-              maxHeight: "90vh",
-              overflowY: "auto",
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0,0,0,0.55)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1000,
+              padding: 16,
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-              <div>
-                <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#1e4e5c" }}>
-                  📋 Plant Head Review: {selectedPRForReview.pr_no}
-                </h2>
-                <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
-                  Verify tool necessity, technical specifications, and vendor quotation before approving.
-                </div>
-              </div>
-              <button
-                onClick={() => setShowPRReviewModal(false)}
-                style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 14, marginBottom: 14 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 13 }}>
+            <div
+              style={{
+                background: "#ffffff",
+                borderRadius: 8,
+                padding: 24,
+                width: 780,
+                maxWidth: "96%",
+                boxShadow: "0 10px 30px rgba(0,0,0,0.25)",
+                maxHeight: "92vh",
+                overflowY: "auto",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
                 <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Tool ID: </span>
-                  <strong style={{ color: "#0f172a" }}>{selectedPRForReview.tool_id}</strong>
+                  <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#1e4e5c" }}>
+                    📋 Plant Head Review: {selectedPRForReview.pr_no}
+                  </h2>
+                  <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
+                    Verify supplier quotation, tool requirements, and estimated commercial value before authorizing.
+                  </div>
                 </div>
-                <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Requested Qty: </span>
-                  <strong style={{ color: "#0f172a" }}>{selectedPRForReview.qty} pcs</strong>
-                </div>
-                <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Tool Name: </span>
-                  <span>{selectedPRForReview.tool_name}</span>
-                </div>
-                <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Current Store Avail: </span>
-                  <strong style={{ color: "#166534" }}>{selectedPRForReview.current_avail} pcs</strong>
-                </div>
-                <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Raised By: </span>
-                  <span>{selectedPRForReview.requested_by}</span>
-                </div>
-                <div>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Required Date: </span>
-                  <span>{selectedPRForReview.required_date || "Earliest"}</span>
-                </div>
+                <button
+                  onClick={() => setShowPRReviewModal(false)}
+                  style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
+                >
+                  ✕
+                </button>
               </div>
 
-              {selectedPRForReview.reason && (
-                <div style={{ marginTop: 10, fontSize: 13, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Reason / Line: </span>
-                  <span style={{ color: "#0f172a" }}>{selectedPRForReview.reason}</span>
+              {/* Supplier & Header Overview */}
+              <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 14, marginBottom: 16 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1.2fr 1.4fr", gap: 10, fontSize: 13 }}>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Supplier / Vendor: </span>
+                    <strong style={{ color: "#0f172a" }}>
+                      {selectedPRForReview.vendor_name || selectedPRForReview.default_vendor || "General Tooling"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Quotation #: </span>
+                    <strong>{selectedPRForReview.quotation_no || "N/A"}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Quotation Date: </span>
+                    <span>
+                      {selectedPRForReview.quotation_date
+                        ? new Date(selectedPRForReview.quotation_date).toLocaleDateString()
+                        : "N/A"}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1.2fr 1.4fr", gap: 10, fontSize: 13, marginTop: 10, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Raised By: </span>
+                    <span>{selectedPRForReview.requested_by}</span>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Required Date: </span>
+                    <span>{selectedPRForReview.required_date || "Earliest"}</span>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Priority: </span>
+                    <span
+                      className={`chip ${
+                        selectedPRForReview.priority === "Urgent"
+                          ? "chip-wscrap"
+                          : selectedPRForReview.priority === "High"
+                          ? "chip-wregr"
+                          : "chip-scrap"
+                      }`}
+                    >
+                      {selectedPRForReview.priority}
+                    </span>
+                  </div>
+                </div>
+
+                {selectedPRForReview.reason && (
+                  <div style={{ marginTop: 10, fontSize: 13, borderTop: "1px solid #e2e8f0", paddingTop: 8 }}>
+                    <span style={{ color: "#64748b", fontWeight: 600 }}>Reason / Line: </span>
+                    <span style={{ color: "#0f172a" }}>{selectedPRForReview.reason}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Tool Line Items Table */}
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  📦 Tool Requisition Lines ({reviewItems.length})
+                </div>
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
+                        <th style={{ padding: "8px 10px", width: "5%" }}>#</th>
+                        <th style={{ padding: "8px 10px" }}>Master Tool ID &amp; Specs</th>
+                        <th style={{ padding: "8px 10px", width: "14%", textAlign: "center" }}>Req Qty</th>
+                        <th style={{ padding: "8px 10px", width: "20%", textAlign: "right" }}>Pricing / Unit (₹)</th>
+                        <th style={{ padding: "8px 10px", width: "20%", textAlign: "right" }}>Subtotal (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reviewItems.map((line, idx) => (
+                        <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                          <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
+                          <td style={{ padding: "8px 10px" }}>
+                            <strong style={{ color: "#1e4e5c" }}>{line.tool_id}</strong>
+                            {line.tool_name && <div style={{ fontSize: 11, color: "#64748b" }}>{line.tool_name}</div>}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>{line.qty} pcs</td>
+                          <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                            ₹{Number(line.unit_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                            ₹{(Number(line.total_price) || Number(line.qty) * Number(line.unit_price)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Total Value Banner */}
+                <div
+                  style={{
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    borderRadius: 6,
+                    padding: "10px 16px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginTop: 10,
+                  }}
+                >
+                  <div style={{ fontSize: 12, color: "#166534" }}>
+                    Total Lines: <strong>{reviewItems.length}</strong> | Total Requisition Quantity:{" "}
+                    <strong>{reviewTotalQty}</strong> pcs
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
+                    Total Estimated Requisition Value: ₹
+                    {reviewTotalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Detailed Description */}
+              {selectedPRForReview.description && (
+                <div style={{ marginBottom: 14, background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: 12 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 4 }}>
+                    📝 Detailed Technical Specifications &amp; Notes
+                  </div>
+                  <div style={{ fontSize: 13, color: "#1e293b", whiteSpace: "pre-wrap" }}>
+                    {selectedPRForReview.description}
+                  </div>
                 </div>
               )}
-            </div>
 
-            {/* Detailed Description */}
-            {selectedPRForReview.description && (
-              <div style={{ marginBottom: 14, background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 4 }}>
-                  📝 Detailed Technical Specifications &amp; Notes
+              {/* Attachments */}
+              {selectedPRForReview.attachments && selectedPRForReview.attachments.length > 0 && (
+                <div style={{ marginBottom: 16, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 12 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                    📎 Attached Quotations &amp; Technical Drawings ({selectedPRForReview.attachments.length})
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {selectedPRForReview.attachments.map((att) => (
+                      <a
+                        key={att.id}
+                        href={att.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "6px 10px",
+                          background: "#ffffff",
+                          border: "1px solid #cbd5e1",
+                          borderRadius: 4,
+                          color: "#047857",
+                          fontWeight: 700,
+                          fontSize: 12,
+                          textDecoration: "none",
+                        }}
+                      >
+                        <span>📄</span>
+                        <span>{att.name}</span>
+                        {att.size && <span style={{ fontSize: 11, color: "#64748b" }}>({Math.round(att.size / 1024)} KB)</span>}
+                        <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb" }}>Click to open ➔</span>
+                      </a>
+                    ))}
+                  </div>
                 </div>
-                <div style={{ fontSize: 13, color: "#1e293b", whiteSpace: "pre-wrap" }}>
-                  {selectedPRForReview.description}
-                </div>
+              )}
+
+              {/* Remarks Input */}
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                  Plant Head Authorization Remarks
+                </label>
+                <textarea
+                  className="input"
+                  rows={2}
+                  placeholder="Optional approval notes or mandatory rejection reason..."
+                  value={plantHeadRemarks}
+                  onChange={(e) => setPlantHeadRemarks(e.target.value)}
+                  style={{ width: "100%", padding: 8, fontSize: 12 }}
+                />
               </div>
-            )}
 
-            {/* Attachments */}
-            {selectedPRForReview.attachments && selectedPRForReview.attachments.length > 0 && (
-              <div style={{ marginBottom: 16, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
-                  📎 Attached Quotations &amp; Technical Drawings ({selectedPRForReview.attachments.length})
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {selectedPRForReview.attachments.map((att) => (
-                    <a
-                      key={att.id}
-                      href={att.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "6px 10px",
-                        background: "#ffffff",
-                        border: "1px solid #cbd5e1",
-                        borderRadius: 4,
-                        color: "#047857",
-                        fontWeight: 700,
-                        fontSize: 12,
-                        textDecoration: "none",
-                      }}
-                    >
-                      <span>📄</span>
-                      <span>{att.name}</span>
-                      {att.size && <span style={{ fontSize: 11, color: "#64748b" }}>({Math.round(att.size / 1024)} KB)</span>}
-                      <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb" }}>Click to open ➔</span>
-                    </a>
-                  ))}
-                </div>
+              {/* Action Buttons */}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPRReviewModal(false)}
+                  style={{
+                    background: "#f0f4f8",
+                    border: "1px solid #ccc",
+                    borderRadius: 6,
+                    padding: "9px 16px",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handlePRAction(selectedPRForReview.id, "REJECT", plantHeadRemarks)}
+                  style={{
+                    background: "#dc2626",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "9px 18px",
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: loading ? "not-allowed" : "pointer",
+                  }}
+                >
+                  ✕ Reject PR
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handlePRAction(selectedPRForReview.id, "APPROVE", plantHeadRemarks)}
+                  style={{
+                    background: "#16a34a",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "9px 22px",
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: loading ? "not-allowed" : "pointer",
+                    boxShadow: "0 2px 4px rgba(22,163,74,0.3)",
+                  }}
+                >
+                  {loading ? "Processing..." : "✓ Authorize PR (Plant Head)"}
+                </button>
               </div>
-            )}
-
-            {/* Remarks Input */}
-            <div style={{ marginBottom: 18 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                Plant Head Authorization Remarks
-              </label>
-              <textarea
-                className="input"
-                rows={2}
-                placeholder="Optional approval notes or mandatory rejection reason..."
-                value={plantHeadRemarks}
-                onChange={(e) => setPlantHeadRemarks(e.target.value)}
-                style={{ width: "100%", padding: 8, fontSize: 12 }}
-              />
-            </div>
-
-            {/* Action Buttons */}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button
-                type="button"
-                onClick={() => setShowPRReviewModal(false)}
-                style={{
-                  background: "#f0f4f8",
-                  border: "1px solid #ccc",
-                  borderRadius: 6,
-                  padding: "9px 16px",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handlePRAction(selectedPRForReview.id, "REJECT", plantHeadRemarks)}
-                style={{
-                  background: "#dc2626",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "9px 18px",
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: loading ? "not-allowed" : "pointer",
-                }}
-              >
-                ✕ Reject PR
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handlePRAction(selectedPRForReview.id, "APPROVE", plantHeadRemarks)}
-                style={{
-                  background: "#16a34a",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "9px 22px",
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: loading ? "not-allowed" : "pointer",
-                }}
-              >
-                ✓ Approve PR (Plant Head)
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ================= MODAL: CEO & MD PO REVIEW & AUTHORIZATION ================= */}
       {showCEOReviewModal && selectedPOForCEO && (

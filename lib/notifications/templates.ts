@@ -280,12 +280,52 @@ ${ctaUrl}`;
       const requestedBy = payload.requested_by || "Employee";
       const reason = payload.reason || "Stock replenish";
       const description = payload.description || "";
+      const vendorName = payload.vendor_name || "";
+      const quotationNo = payload.quotation_no || "";
+      const quotationDate = payload.quotation_date || "";
+      const totalEstimatedValue = payload.total_estimated_value || 0;
+      const items: any[] = Array.isArray(payload.items) && payload.items.length > 0 ? payload.items : [];
+      const isMultiItem = items.length > 1;
       const attachments: any[] = Array.isArray(payload.attachments) ? payload.attachments : [];
       const requiredDate = payload.required_date || "Earliest";
       const currentAvail = payload.current_avail ?? "N/A";
       const ctaUrl = `${baseUrl}/dashboard/p2p?tab=pr&pr_no=${encodeURIComponent(prNo)}`;
 
-      const subject = `[TMS] New Purchase Requisition Awaiting Approval — ${prNo}`;
+      const subject = `[TMS] New Purchase Requisition Awaiting Approval — ${prNo}${vendorName ? ` (${vendorName})` : ''}`;
+
+      let itemsHtml = "";
+      if (isMultiItem) {
+        itemsHtml = `
+          <div style="margin-top: 14px; margin-bottom: 8px; font-weight: 700; color: #0f172a; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em;">
+            Requisition Tool Items (${items.length} Tools for ${escapeHtml(vendorName || 'Supplier')})
+          </div>
+          <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse: collapse; font-size: 13px; border: 1px solid #e2e8f0; margin-bottom: 14px;">
+            <thead>
+              <tr style="background-color: #f8fafc; border-bottom: 2px solid #cbd5e1; text-align: left; color: #475569; font-size: 12px;">
+                <th style="padding: 6px 8px; width: 8%;">#</th>
+                <th style="padding: 6px 8px;">Tool ID &amp; Name</th>
+                <th style="padding: 6px 8px; width: 14%; text-align: center;">Qty</th>
+                <th style="padding: 6px 8px; width: 22%; text-align: right;">Price / Unit</th>
+                <th style="padding: 6px 8px; width: 24%; text-align: right;">Line Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items.map((item, idx) => `
+                <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 1 ? 'background-color: #fafafa;' : ''}">
+                  <td style="padding: 6px 8px; color: #64748b;">${idx + 1}</td>
+                  <td style="padding: 6px 8px;">
+                    <strong style="color: #0f172a;">${escapeHtml(item.tool_id)}</strong>
+                    <div style="font-size: 11px; color: #64748b;">${escapeHtml(item.tool_name || '')}</div>
+                  </td>
+                  <td style="padding: 6px 8px; text-align: center; font-weight: 700;">${escapeHtml(item.qty)}</td>
+                  <td style="padding: 6px 8px; text-align: right;">${formatCurrency(item.unit_price)}</td>
+                  <td style="padding: 6px 8px; text-align: right; font-weight: 700; color: #0f766e;">${formatCurrency(item.total_price || (item.qty * item.unit_price))}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
 
       let attachmentsHtml = "";
       if (attachments.length > 0) {
@@ -319,10 +359,23 @@ ${ctaUrl}`;
             <td style="color: #64748b; width: 38%; font-weight: 600;">PR Number</td>
             <td style="font-weight: 700; color: #0f172a;">${escapeHtml(prNo)}</td>
           </tr>
+          ${vendorName ? `
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="color: #64748b; font-weight: 600;">Supplier / Vendor</td>
+            <td style="font-weight: 700; color: #1e4e5c;">${escapeHtml(vendorName)}</td>
+          </tr>
+          ` : ''}
+          ${quotationNo ? `
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="color: #64748b; font-weight: 600;">Quotation # &amp; Date</td>
+            <td><strong>${escapeHtml(quotationNo)}</strong> ${quotationDate ? `(dated ${escapeHtml(quotationDate)})` : ''}</td>
+          </tr>
+          ` : ''}
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Requested By</td>
             <td>${escapeHtml(requestedBy)}</td>
           </tr>
+          ${!isMultiItem ? `
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Tool ID / Name</td>
             <td><strong>${escapeHtml(toolId)}</strong> — ${escapeHtml(toolName)}</td>
@@ -335,6 +388,13 @@ ${ctaUrl}`;
             <td style="color: #64748b; font-weight: 600;">Current Stock Available</td>
             <td><strong>${escapeHtml(currentAvail)}</strong> pcs</td>
           </tr>
+          ` : ''}
+          ${totalEstimatedValue > 0 ? `
+          <tr style="border-bottom: 1px solid #e2e8f0; background-color: #f8fafc;">
+            <td style="color: #0f2b35; font-weight: 700;">Total Estimated Value</td>
+            <td style="font-weight: 800; color: #0f766e;">${formatCurrency(totalEstimatedValue)}</td>
+          </tr>
+          ` : ''}
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Priority</td>
             <td><span style="font-weight: 700; color: ${priority === 'Urgent' ? '#dc2626' : '#2563eb'};">${escapeHtml(priority)}</span></td>
@@ -355,19 +415,20 @@ ${ctaUrl}`;
           ` : ''}
         </table>
 
+        ${itemsHtml}
         ${attachmentsHtml}
       `;
 
       const html = renderEmailLayout("New PR Awaiting Approval", "PR Pending", "#2563eb", bodyHtml, ctaUrl, "Review PR in TMS");
       const text = `[TMS] New Purchase Requisition Awaiting Approval — ${prNo}
-Requested By: ${requestedBy}
+${vendorName ? `Supplier: ${vendorName}\n` : ''}${quotationNo ? `Quotation: ${quotationNo} (dated ${quotationDate})\n` : ''}Requested By: ${requestedBy}
 Tool: ${toolId} - ${toolName}
 Quantity: ${qty}
 Current Available Stock: ${currentAvail}
 Priority: ${priority}
 Required By: ${requiredDate}
 Reason: ${reason}
-${description ? `Technical Specs: ${description}\n` : ""}${attachments.length > 0 ? `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}\n` : ""}
+${totalEstimatedValue > 0 ? `Total Estimated Value: ${formatCurrency(totalEstimatedValue)}\n` : ''}${description ? `Technical Specs: ${description}\n` : ""}${attachments.length > 0 ? `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}\n` : ""}
 Please review and authorize in AI-TMS:
 ${ctaUrl}`;
 
