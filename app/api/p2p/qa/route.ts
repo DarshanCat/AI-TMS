@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queueNotificationEvent } from "@/lib/notifications/notification.service";
 
 // GET /api/p2p/qa - List QA Inspection records or GRNs pending inspection
 export async function GET(req: Request) {
@@ -262,6 +263,43 @@ export async function POST(req: Request) {
         grn.unit_price || 0,
         `VSPL / ${grn.tool_id}`
       ]);
+    }
+
+    // Queue QA notification events
+    const poForQa = await queryOne<{ po_no: string }>("SELECT po_no FROM p2p_po WHERE id = $1", [grn.po_id]);
+    if (aQty > 0) {
+      await queueNotificationEvent({
+        eventType: "QA_COMPLETED",
+        entityType: "QA",
+        entityId: qa_no,
+        idempotencyKey: `QA_COMPLETED:${qa_no}`,
+        payload: {
+          id: newQa.id,
+          qa_no,
+          po_id: grn.po_id,
+          po_no: poForQa?.po_no || "N/A",
+          accepted_qty: aQty,
+          tool_id: grn.tool_id,
+        },
+      });
+    }
+
+    if (rQty > 0) {
+      await queueNotificationEvent({
+        eventType: "QA_REJECTED",
+        entityType: "QA",
+        entityId: `${qa_no}-REJ`,
+        idempotencyKey: `QA_REJECTED:${qa_no}`,
+        payload: {
+          id: newQa.id,
+          qa_no,
+          po_id: grn.po_id,
+          po_no: poForQa?.po_no || "N/A",
+          rejected_qty: rQty,
+          qa_remarks: qa_remarks || "Rejected during technical dimensional/coating check",
+          tool_id: grn.tool_id,
+        },
+      });
     }
 
     return NextResponse.json({

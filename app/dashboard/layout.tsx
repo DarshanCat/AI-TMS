@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth";
 const ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
+  ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Entries", "/dashboard/inbox"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queueNotificationEvent } from "@/lib/notifications/notification.service";
 
 // GET /api/p2p/grn - List GRNs or POs eligible for receipt
 export async function GET(req: Request) {
@@ -206,6 +207,25 @@ export async function POST(req: Request) {
       [newPoStatus, po.id]
     );
 
+    // Queue GOODS_RECEIVED notification event
+    await queueNotificationEvent({
+      eventType: "GOODS_RECEIVED",
+      entityType: "GRN",
+      entityId: grn_no,
+      idempotencyKey: `GOODS_RECEIVED:${grn_no}`,
+      payload: {
+        id: newGrn?.id,
+        grn_no,
+        po_id: po.id,
+        po_no: po.po_no,
+        tool_id: po.tool_id,
+        received_qty: rQty,
+        dc_no,
+        invoice_no,
+        received_by: user.name || user.email,
+      },
+    });
+
     return NextResponse.json({
       ok: true,
       message: `GRN ${grn_no} recorded by Stores for ${rQty} units. Ready for QA inspection & Accounts payment.`,
@@ -262,6 +282,24 @@ export async function PATCH(req: Request) {
       if (!updated) {
         return NextResponse.json({ error: "GRN not found." }, { status: 404 });
       }
+
+      // Queue PAYMENT_COMPLETED notification event
+      const poForPayment = await queryOne<{ po_no: string }>("SELECT po_no FROM p2p_po WHERE id = $1", [updated.po_id]);
+      await queueNotificationEvent({
+        eventType: "PAYMENT_COMPLETED",
+        entityType: "GRN",
+        entityId: updated.grn_no,
+        idempotencyKey: `PAYMENT_COMPLETED:${updated.grn_no}`,
+        payload: {
+          id: updated.id,
+          grn_no: updated.grn_no,
+          po_id: updated.po_id,
+          po_no: poForPayment?.po_no || "N/A",
+          payment_ref: paymentRef,
+          payment_date: paymentDate,
+          payment_done_by: user.name || user.email,
+        },
+      });
 
       return NextResponse.json({
         ok: true,

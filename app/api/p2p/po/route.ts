@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queueNotificationEvent } from "@/lib/notifications/notification.service";
 
 // GET /api/p2p/po - List Purchase Orders
 export async function GET(req: Request) {
@@ -165,9 +166,36 @@ export async function POST(req: Request) {
     );
 
     // If converted from PR, mark PR as ORDERED
+    let prRecord: any = null;
     if (prId) {
+      prRecord = await queryOne("SELECT pr_no FROM p2p_pr WHERE id = $1", [prId]);
       await query("UPDATE p2p_pr SET status = 'ORDERED', updated_at = NOW() WHERE id = $1", [prId]);
     }
+
+    // PRIORITY 1: Asynchronously queue CEO/MD approval alert (never blocks business transaction)
+    await queueNotificationEvent({
+      eventType: "PO_SUBMITTED_FOR_APPROVAL",
+      entityType: "PO",
+      entityId: poNo,
+      idempotencyKey: `PO_SUBMITTED_FOR_APPROVAL:${poNo}`,
+      payload: {
+        id: inserted?.id,
+        po_no: poNo,
+        pr_id: prId,
+        pr_no: prRecord?.pr_no || "Direct Order",
+        tool_id: toolId,
+        tool_name: masterTool.name,
+        qty,
+        unit_price: unitPrice,
+        total_price: totalPrice,
+        vendor_name: vendorName,
+        vendor_rated_life: vendorRatedLife,
+        life_uom: lifeUom,
+        placed_by: createdBy,
+        expected_delivery: expectedDelivery,
+        submitted_at: new Date().toISOString(),
+      },
+    });
 
     return NextResponse.json({
       ok: true,
@@ -228,6 +256,26 @@ export async function PATCH(req: Request) {
         [nextStatus, userName, remarks, id]
       );
 
+      // Queue PO Decision notification event
+      const eventType = action === "ceo_approve" ? "PO_APPROVED" : "PO_REJECTED";
+      await queueNotificationEvent({
+        eventType,
+        entityType: "PO",
+        entityId: po.po_no,
+        idempotencyKey: `${eventType}:${po.po_no}`,
+        payload: {
+          id: po.id,
+          po_no: po.po_no,
+          vendor_name: po.vendor_name,
+          total_price: po.total_price,
+          ceo_approved_by: userName,
+          ceo_remarks: remarks,
+        },
+        contextRecipients: {
+          creatorEmail: po.placed_by && po.placed_by.includes("@") ? po.placed_by : undefined,
+        },
+      });
+
       return NextResponse.json({
         ok: true,
         message: action === "ceo_approve"
@@ -259,6 +307,19 @@ export async function PATCH(req: Request) {
          RETURNING *`,
         [userName, id]
       );
+
+      // Queue ORDER_PLACED notification event
+      await queueNotificationEvent({
+        eventType: "ORDER_PLACED",
+        entityType: "PO",
+        entityId: po.po_no,
+        idempotencyKey: `ORDER_PLACED:${po.po_no}`,
+        payload: {
+          id: po.id,
+          po_no: po.po_no,
+          vendor_name: po.vendor_name,
+        },
+      });
 
       return NextResponse.json({
         ok: true,

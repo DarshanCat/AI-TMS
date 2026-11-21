@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import type { SessionUser } from "@/lib/auth";
+import NotificationCenter from "./NotificationCenter";
 
 interface ToolMasterItem {
   tool_id: string;
@@ -174,7 +175,7 @@ export default function P2PConsole({
   currentUser: SessionUser;
   isAdmin: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState<"PR" | "PO" | "GRN" | "QA" | "ENGRAVING">("PR");
+  const [activeTab, setActiveTab] = useState<"PR" | "PO" | "GRN" | "QA" | "ENGRAVING" | "NOTIFICATIONS">("PR");
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -1061,6 +1062,28 @@ export default function P2PConsole({
             </span>
           )}
         </button>
+
+        {isAdmin && (
+          <button
+            onClick={() => setActiveTab("NOTIFICATIONS")}
+            style={{
+              padding: "12px 18px",
+              border: "none",
+              borderBottom: activeTab === "NOTIFICATIONS" ? "3px solid #0284c7" : "3px solid transparent",
+              background: activeTab === "NOTIFICATIONS" ? "#f0f9ff" : "transparent",
+              color: activeTab === "NOTIFICATIONS" ? "#0284c7" : "var(--ink-soft)",
+              fontWeight: activeTab === "NOTIFICATIONS" ? 700 : 600,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span>🔔 Notifications &amp; Alert Center</span>
+          </button>
+        )}
       </div>
 
       {/* ================= TAB 1: REQUISITIONS (PR) ================= */}
@@ -1755,6 +1778,11 @@ export default function P2PConsole({
             </table>
           </div>
         </div>
+      )}
+
+      {/* ================= TAB 6: NOTIFICATION & ALERT CENTER ================= */}
+      {activeTab === "NOTIFICATIONS" && (
+        <NotificationCenter currentUser={currentUser} isAdmin={isAdmin} />
       )}
 
       {/* ================= MODAL: RAISE PR ================= */}

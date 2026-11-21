@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queueNotificationEvent } from "@/lib/notifications/notification.service";
 
 // GET /api/p2p/engraving - List laser engraving and inward staging queue
 export async function GET(req: Request) {
@@ -141,6 +142,21 @@ export async function PATCH(req: Request) {
         RETURNING *
       `, [operatorName, custom_text ? String(custom_text).trim() : null, id]);
 
+      // Queue ENGRAVING_COMPLETED notification event
+      await queueNotificationEvent({
+        eventType: "ENGRAVING_COMPLETED",
+        entityType: "ENGRAVING",
+        entityId: item.engraving_no,
+        idempotencyKey: `ENGRAVING_COMPLETED:${item.engraving_no}`,
+        payload: {
+          id: item.id,
+          engraving_no: item.engraving_no,
+          po_no: item.po_no,
+          tool_id: item.tool_id,
+          qty: item.qty,
+        },
+      });
+
       return NextResponse.json({
         ok: true,
         message: `Engraving completed for ${item.qty} pcs of tool ${item.tool_id}. Ready to add to Tool Master & Inventory.`,
@@ -253,6 +269,20 @@ export async function PATCH(req: Request) {
         WHERE id = $2
         RETURNING *
       `, [operatorName, id]);
+
+      // Queue MASTER_INWARD_COMPLETED notification event
+      await queueNotificationEvent({
+        eventType: "MASTER_INWARD_COMPLETED",
+        entityType: "ENGRAVING",
+        entityId: item.engraving_no,
+        idempotencyKey: `MASTER_INWARD_COMPLETED:${item.engraving_no}`,
+        payload: {
+          id: item.id,
+          po_no: item.po_no,
+          tool_id: item.tool_id,
+          qty: qtyToAdd,
+        },
+      });
 
       return NextResponse.json({
         ok: true,

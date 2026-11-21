@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import { queueNotificationEvent } from "@/lib/notifications/notification.service";
 
 // GET /api/p2p/pr - List Purchase Requisitions
 export async function GET(req: Request) {
@@ -112,6 +113,31 @@ export async function POST(req: Request) {
       [prNo, toolId, qty, requiredDate, reason, priority, requestedBy]
     );
 
+    // Asynchronously queue PR_SUBMITTED notification event (never blocks PR creation)
+    const inv = await queryOne<{ avail: number }>(
+      "SELECT avail FROM tool_inventory WHERE tool_id = $1",
+      [toolId]
+    );
+    await queueNotificationEvent({
+      eventType: "PR_SUBMITTED",
+      entityType: "PR",
+      entityId: prNo,
+      idempotencyKey: `PR_SUBMITTED:${prNo}`,
+      payload: {
+        id: inserted?.id,
+        pr_no: prNo,
+        tool_id: toolId,
+        tool_name: masterTool.name,
+        qty,
+        required_date: requiredDate,
+        reason,
+        priority,
+        requested_by: requestedBy,
+        current_avail: inv?.avail ?? 0,
+        created_at: new Date().toISOString(),
+      },
+    });
+
     return NextResponse.json({ ok: true, pr: inserted });
   } catch (err: any) {
     console.error("Create PR error:", err);
@@ -157,6 +183,47 @@ export async function PATCH(req: Request) {
 
     if (!updated) {
       return NextResponse.json({ error: "PR record not found." }, { status: 404 });
+    }
+
+    // Queue notification event for PR approval or rejection
+    if (nextStatus === "APPROVED") {
+      await queueNotificationEvent({
+        eventType: "PR_APPROVED",
+        entityType: "PR",
+        entityId: updated.pr_no,
+        idempotencyKey: `PR_APPROVED:${updated.pr_no}`,
+        payload: {
+          id: updated.id,
+          pr_no: updated.pr_no,
+          tool_id: updated.tool_id,
+          qty: updated.qty,
+          approved_by: approvedBy,
+          approval_remarks: remarks,
+        },
+      });
+    } else if (nextStatus === "REJECTED") {
+      // Find original requester email if available
+      const requesterUser = await queryOne<{ email: string }>(
+        "SELECT email FROM app_users WHERE name = $1 OR email = $1",
+        [updated.requested_by]
+      );
+      await queueNotificationEvent({
+        eventType: "PR_REJECTED",
+        entityType: "PR",
+        entityId: updated.pr_no,
+        idempotencyKey: `PR_REJECTED:${updated.pr_no}`,
+        payload: {
+          id: updated.id,
+          pr_no: updated.pr_no,
+          tool_id: updated.tool_id,
+          approved_by: approvedBy,
+          approval_remarks: remarks,
+          requested_by: updated.requested_by,
+        },
+        contextRecipients: {
+          requesterEmail: requesterUser?.email || (updated.requested_by.includes("@") ? updated.requested_by : undefined),
+        },
+      });
     }
 
     return NextResponse.json({ ok: true, pr: updated });
