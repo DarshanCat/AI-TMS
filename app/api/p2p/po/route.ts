@@ -29,6 +29,8 @@ export async function GET(req: Request) {
         po.life_uom,
         po.delivery_terms,
         po.expected_delivery,
+        po.description,
+        COALESCE(po.attachments, '[]'::jsonb) AS attachments,
         po.status,
         po.placed_by,
         po.placed_at,
@@ -62,6 +64,42 @@ export async function GET(req: Request) {
     sql += ` ORDER BY po.created_at DESC`;
 
     const pos = await query(sql, params);
+
+    // Fetch line items for each PO
+    if (pos.length > 0) {
+      const poIds = pos.map((p: any) => p.id);
+      const items = await query(
+        `SELECT poi.id, poi.po_id, poi.pr_id, poi.tool_id, poi.tool_name, poi.qty, poi.unit_price, poi.total_price, poi.vendor_rated_life, poi.life_uom, poi.notes,
+                tm.type AS tool_type, tm.brand AS tool_brand
+         FROM p2p_po_items poi
+         LEFT JOIN tool_master tm ON poi.tool_id = tm.tool_id
+         WHERE poi.po_id = ANY($1::int[])
+         ORDER BY poi.id ASC`,
+        [poIds]
+      );
+      const itemsMap: Record<number, any[]> = {};
+      for (const it of items) {
+        if (!itemsMap[it.po_id]) itemsMap[it.po_id] = [];
+        itemsMap[it.po_id].push(it);
+      }
+      for (const p of pos) {
+        p.items = itemsMap[p.id] && itemsMap[p.id].length > 0 ? itemsMap[p.id] : [
+          {
+            id: p.id,
+            po_id: p.id,
+            pr_id: p.pr_id,
+            tool_id: p.tool_id,
+            tool_name: p.tool_name,
+            qty: p.qty,
+            unit_price: p.unit_price,
+            total_price: p.total_price,
+            vendor_rated_life: p.vendor_rated_life,
+            life_uom: p.life_uom,
+          }
+        ];
+      }
+    }
+
     return NextResponse.json({ pos });
   } catch (err: any) {
     console.error("List POs error:", err);
@@ -86,60 +124,116 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const prId = body.pr_id ? Number(body.pr_id) : null;
-    let toolId = String(body.tool_id || "").trim();
-    let qty = Number(body.qty);
-    const unitPrice = Number(body.unit_price || 0);
     const vendorName = String(body.vendor_name || "").trim();
     const vendorCode = String(body.vendor_code || "").trim();
-    const vendorRatedLife = Number(body.vendor_rated_life || 0);
-    const lifeUom = String(body.life_uom || "Meters").trim();
     const deliveryTerms = String(body.delivery_terms || "").trim();
     const expectedDelivery = body.expected_delivery || null;
+    const description = String(body.description || "").trim();
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
 
     if (!vendorName) {
       return NextResponse.json({ error: "Vendor name is required." }, { status: 400 });
     }
-    if (unitPrice <= 0) {
-      return NextResponse.json({ error: "Unit price must be greater than zero." }, { status: 400 });
+
+    // Determine line items: either body.items array OR single legacy fields
+    let rawItems: any[] = [];
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      rawItems = body.items;
+    } else {
+      rawItems = [{
+        pr_id: body.pr_id ? Number(body.pr_id) : null,
+        tool_id: body.tool_id,
+        qty: body.qty,
+        unit_price: body.unit_price,
+        vendor_rated_life: body.vendor_rated_life,
+        life_uom: body.life_uom,
+        notes: body.notes,
+      }];
     }
 
-    // If converted from an approved PR, verify PR status
-    if (prId) {
-      const pr = await queryOne<any>(
-        "SELECT * FROM p2p_pr WHERE id = $1",
-        [prId]
-      );
-      if (!pr) {
-        return NextResponse.json({ error: "Linked PR not found." }, { status: 404 });
+    // Process & validate every item line
+    const processedItems: Array<{
+      pr_id: number | null;
+      pr_no?: string;
+      tool_id: string;
+      tool_name: string;
+      qty: number;
+      unit_price: number;
+      total_price: number;
+      vendor_rated_life: number;
+      life_uom: string;
+      notes: string;
+    }> = [];
+
+    let overallTotal = 0;
+    let totalQty = 0;
+    const prIdsToMarkOrdered: number[] = [];
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      let linePrId = it.pr_id ? Number(it.pr_id) : null;
+      let lineToolId = String(it.tool_id || "").trim();
+      let lineQty = Number(it.qty);
+      const lineUnitPrice = Number(it.unit_price || 0);
+      const lineRatedLife = Number(it.vendor_rated_life || 0);
+      const lineLifeUom = String(it.life_uom || "Meters").trim();
+      const lineNotes = String(it.notes || "").trim();
+
+      if (lineUnitPrice <= 0) {
+        return NextResponse.json({ error: `Line ${i + 1}: Unit price must be greater than zero.` }, { status: 400 });
       }
-      if (pr.status !== "APPROVED") {
-        return NextResponse.json({
-          error: `PR #${pr.pr_no} has status "${pr.status}". Only approved PRs can be converted to PO.`
-        }, { status: 400 });
+
+      let linePrNo: string | undefined;
+      if (linePrId) {
+        const pr = await queryOne<any>("SELECT * FROM p2p_pr WHERE id = $1", [linePrId]);
+        if (!pr) {
+          return NextResponse.json({ error: `Line ${i + 1}: Linked PR not found.` }, { status: 404 });
+        }
+        if (pr.status !== "APPROVED" && pr.status !== "ORDERED") {
+          return NextResponse.json({
+            error: `Line ${i + 1}: PR #${pr.pr_no} has status "${pr.status}". Only approved PRs can be converted to PO.`
+          }, { status: 400 });
+        }
+        linePrNo = pr.pr_no;
+        if (!lineToolId) lineToolId = pr.tool_id;
+        if (!lineQty || lineQty <= 0) lineQty = pr.qty;
+        prIdsToMarkOrdered.push(linePrId);
       }
-      toolId = pr.tool_id;
-      qty = pr.qty;
-    }
 
-    if (!toolId) {
-      return NextResponse.json({ error: "Tool ID is required." }, { status: 400 });
-    }
-    if (!Number.isInteger(qty) || qty <= 0) {
-      return NextResponse.json({ error: "Quantity must be a positive whole number >= 1." }, { status: 400 });
-    }
+      if (!lineToolId) {
+        return NextResponse.json({ error: `Line ${i + 1}: Tool ID is required.` }, { status: 400 });
+      }
+      if (!Number.isInteger(lineQty) || lineQty <= 0) {
+        return NextResponse.json({ error: `Line ${i + 1}: Quantity must be a positive whole number >= 1.` }, { status: 400 });
+      }
 
-    // STRICT CHECK: Tool MUST exist in tool_master
-    const masterTool = await queryOne<{ tool_id: string; name: string }>(
-      "SELECT tool_id, name FROM tool_master WHERE tool_id = $1",
-      [toolId]
-    );
-
-    if (!masterTool) {
-      return NextResponse.json(
-        { error: `Tool "${toolId}" does not exist in Tool Master. Only registered master tools can be ordered.` },
-        { status: 400 }
+      const masterTool = await queryOne<{ tool_id: string; name: string }>(
+        "SELECT tool_id, name FROM tool_master WHERE tool_id = $1",
+        [lineToolId]
       );
+      if (!masterTool) {
+        return NextResponse.json(
+          { error: `Line ${i + 1}: Tool "${lineToolId}" does not exist in Tool Master.` },
+          { status: 400 }
+        );
+      }
+
+      const lineTotal = Number((lineQty * lineUnitPrice).toFixed(2));
+      overallTotal += lineTotal;
+      totalQty += lineQty;
+
+      processedItems.push({
+        pr_id: linePrId,
+        pr_no: linePrNo,
+        tool_id: lineToolId,
+        tool_name: masterTool.name,
+        qty: lineQty,
+        unit_price: lineUnitPrice,
+        total_price: lineTotal,
+        vendor_rated_life: lineRatedLife,
+        life_uom: lineLifeUom,
+        notes: lineNotes,
+      });
     }
 
     // Auto-generate PO Number: PO-YYYYMMDD-XXXX
@@ -151,25 +245,77 @@ export async function POST(req: Request) {
     const nextSeq = String(Number(countRes?.count || 0) + 1).padStart(3, "0");
     const poNo = `PO-${dateStr}-${nextSeq}`;
 
-    const totalPrice = Number((qty * unitPrice).toFixed(2));
+    const primaryItem = processedItems[0];
     const createdBy = user.name || user.email;
+    const finalTotalPrice = Number(overallTotal.toFixed(2));
 
     // Accounts creates PO in 'PENDING_CEO_APPROVAL' status for CEO & MD sign-off
     const inserted = await queryOne(
       `INSERT INTO p2p_po (
         po_no, pr_id, tool_id, qty, unit_price, total_price,
         vendor_name, vendor_code, vendor_rated_life, life_uom,
-        delivery_terms, expected_delivery, status, placed_by, placed_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'PENDING_CEO_APPROVAL', $13, NOW())
+        delivery_terms, expected_delivery, description, attachments,
+        status, placed_by, placed_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'PENDING_CEO_APPROVAL', $15, NOW())
       RETURNING *`,
-      [poNo, prId, toolId, qty, unitPrice, totalPrice, vendorName, vendorCode, vendorRatedLife, lifeUom, deliveryTerms, expectedDelivery, createdBy]
+      [
+        poNo,
+        primaryItem.pr_id,
+        primaryItem.tool_id,
+        totalQty,
+        primaryItem.unit_price,
+        finalTotalPrice,
+        vendorName,
+        vendorCode,
+        primaryItem.vendor_rated_life,
+        primaryItem.life_uom,
+        deliveryTerms,
+        expectedDelivery,
+        description,
+        JSON.stringify(attachments),
+        createdBy,
+      ]
     );
 
-    // If converted from PR, mark PR as ORDERED
-    let prRecord: any = null;
-    if (prId) {
-      prRecord = await queryOne("SELECT pr_no FROM p2p_pr WHERE id = $1", [prId]);
-      await query("UPDATE p2p_pr SET status = 'ORDERED', updated_at = NOW() WHERE id = $1", [prId]);
+    const poId = inserted?.id;
+
+    // Insert all line items into p2p_po_items
+    for (const item of processedItems) {
+      await query(
+        `INSERT INTO p2p_po_items (
+          po_id, pr_id, tool_id, tool_name, qty, unit_price, total_price, vendor_rated_life, life_uom, notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          poId,
+          item.pr_id,
+          item.tool_id,
+          item.tool_name,
+          item.qty,
+          item.unit_price,
+          item.total_price,
+          item.vendor_rated_life,
+          item.life_uom,
+          item.notes,
+        ]
+      );
+    }
+
+    // Mark all linked PRs as ORDERED
+    if (prIdsToMarkOrdered.length > 0) {
+      await query("UPDATE p2p_pr SET status = 'ORDERED', updated_at = NOW() WHERE id = ANY($1::int[])", [prIdsToMarkOrdered]);
+    }
+
+    // Link uploaded attachment records with this poNo
+    if (attachments.length > 0) {
+      const attachmentIds = attachments
+        .map((a: any) => Number(a.id))
+        .filter((id: number) => !isNaN(id) && id > 0);
+      if (attachmentIds.length > 0) {
+        await query(
+          "UPDATE p2p_attachments SET entity_id = $1 WHERE id = ANY($2::int[])",
+          [poNo, attachmentIds]
+        );
+      }
     }
 
     // PRIORITY 1: Asynchronously queue CEO/MD approval alert (never blocks business transaction)
@@ -179,28 +325,31 @@ export async function POST(req: Request) {
       entityId: poNo,
       idempotencyKey: `PO_SUBMITTED_FOR_APPROVAL:${poNo}`,
       payload: {
-        id: inserted?.id,
+        id: poId,
         po_no: poNo,
-        pr_id: prId,
-        pr_no: prRecord?.pr_no || "Direct Order",
-        tool_id: toolId,
-        tool_name: masterTool.name,
-        qty,
-        unit_price: unitPrice,
-        total_price: totalPrice,
+        pr_id: primaryItem.pr_id,
+        pr_no: processedItems.map(p => p.pr_no).filter(Boolean).join(", ") || (primaryItem.pr_id ? `PR #${primaryItem.pr_id}` : "Direct Order"),
+        tool_id: primaryItem.tool_id,
+        tool_name: primaryItem.tool_name,
+        qty: totalQty,
+        unit_price: primaryItem.unit_price,
+        total_price: finalTotalPrice,
         vendor_name: vendorName,
-        vendor_rated_life: vendorRatedLife,
-        life_uom: lifeUom,
+        vendor_rated_life: primaryItem.vendor_rated_life,
+        life_uom: primaryItem.life_uom,
         placed_by: createdBy,
         expected_delivery: expectedDelivery,
+        description,
+        attachments,
+        items: processedItems,
         submitted_at: new Date().toISOString(),
       },
     });
 
     return NextResponse.json({
       ok: true,
-      message: `Purchase Order ${poNo} created by Accounts and submitted for CEO & MD approval.`,
-      po: inserted
+      message: `Purchase Order ${poNo} created by Accounts with ${processedItems.length} line(s) and submitted for CEO & MD approval.`,
+      po: { ...inserted, items: processedItems }
     });
   } catch (err: any) {
     console.error("Create PO error:", err);

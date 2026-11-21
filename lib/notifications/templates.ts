@@ -113,9 +113,83 @@ export function generateNotificationTemplate(
       const lifeUom = payload.life_uom || "Meters";
       const placedBy = payload.placed_by || "Accounts Team";
       const expectedDelivery = payload.expected_delivery || "Not specified";
+      const description = payload.description || "";
+      const attachments: any[] = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const items: any[] = Array.isArray(payload.items) && payload.items.length > 0 ? payload.items : [];
+      const isMultiLine = items.length > 1;
+
       const ctaUrl = `${baseUrl}/dashboard/p2p?tab=po&po_no=${encodeURIComponent(poNo)}`;
 
-      const subject = `[URGENT ACTION REQUIRED] TMS Purchase Order Approval — ${poNo}`;
+      const subject = `[URGENT ACTION REQUIRED] TMS Purchase Order Approval — ${poNo} (${vendorName} • ${formatCurrency(totalPrice)})`;
+
+      // Multi-line or single item HTML block
+      let itemsHtml = "";
+      if (isMultiLine) {
+        itemsHtml = `
+          <div style="margin-top: 14px; margin-bottom: 8px; font-weight: 700; color: #0f172a; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em;">
+            PO Line Items (${items.length} Tools)
+          </div>
+          <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse: collapse; font-size: 13px; border: 1px solid #e2e8f0; margin-bottom: 14px;">
+            <thead>
+              <tr style="background-color: #f8fafc; border-bottom: 2px solid #cbd5e1; text-align: left; color: #475569; font-size: 12px;">
+                <th style="padding: 6px 8px; width: 8%;">#</th>
+                <th style="padding: 6px 8px;">Tool ID &amp; Specs</th>
+                <th style="padding: 6px 8px; width: 14%; text-align: center;">Qty</th>
+                <th style="padding: 6px 8px; width: 20%; text-align: right;">Unit Price</th>
+                <th style="padding: 6px 8px; width: 22%; text-align: right;">Line Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items.map((item, idx) => `
+                <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 1 ? 'background-color: #fafafa;' : ''}">
+                  <td style="padding: 6px 8px; color: #64748b;">${idx + 1}</td>
+                  <td style="padding: 6px 8px;">
+                    <strong style="color: #0f172a;">${escapeHtml(item.tool_id)}</strong>
+                    <div style="font-size: 11px; color: #64748b;">${escapeHtml(item.tool_name || '')}</div>
+                  </td>
+                  <td style="padding: 6px 8px; text-align: center; font-weight: 700;">${escapeHtml(item.qty)}</td>
+                  <td style="padding: 6px 8px; text-align: right;">${formatCurrency(item.unit_price)}</td>
+                  <td style="padding: 6px 8px; text-align: right; font-weight: 700; color: #0f766e;">${formatCurrency(item.total_price || (item.qty * item.unit_price))}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+
+      // Attachments HTML block
+      let attachmentsHtml = "";
+      if (attachments.length > 0) {
+        attachmentsHtml = `
+          <div style="margin-top: 16px; padding: 12px; background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+            <div style="font-size: 13px; font-weight: 700; color: #166534; margin-bottom: 6px;">
+              📎 Attached Quotations &amp; Technical Drawings (${attachments.length})
+            </div>
+            <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #15803d;">
+              ${attachments.map((att: any) => {
+                const downloadUrl = (att.url || "").startsWith("http") ? att.url : `${baseUrl}${att.url || ''}`;
+                const sizeText = att.size ? `(${Math.round(att.size / 1024)} KB)` : "";
+                return `<li style="margin-bottom: 4px;">
+                  <a href="${escapeHtml(downloadUrl)}" target="_blank" style="color: #047857; font-weight: 700; text-decoration: underline;">
+                    ${escapeHtml(att.name || "Quotation File")}
+                  </a> ${escapeHtml(sizeText)}
+                </li>`;
+              }).join("")}
+            </ul>
+          </div>
+        `;
+      }
+
+      // Description HTML block
+      let descriptionHtml = "";
+      if (description) {
+        descriptionHtml = `
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="color: #64748b; font-weight: 600;">Technical Specs / Notes</td>
+            <td style="color: #334155; white-space: pre-line;">${escapeHtml(description)}</td>
+          </tr>
+        `;
+      }
 
       const bodyHtml = `
         <div style="background-color: #fff7ed; border-left: 4px solid #ea580c; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px;">
@@ -123,7 +197,7 @@ export function generateNotificationTemplate(
             Status: PENDING CEO / MD APPROVAL
           </div>
           <div style="font-size: 14px; color: #9a3412; margin-top: 4px;">
-            Accounts has prepared Purchase Order <strong>${escapeHtml(poNo)}</strong> and submitted it for executive financial approval.
+            Accounts has prepared Purchase Order <strong>${escapeHtml(poNo)}</strong> with ${items.length || 1} line item(s) and submitted it for executive financial approval.
           </div>
         </div>
 
@@ -140,6 +214,7 @@ export function generateNotificationTemplate(
             <td style="color: #64748b; font-weight: 600;">Vendor</td>
             <td style="font-weight: 700; color: #1e4e5c;">${escapeHtml(vendorName)}</td>
           </tr>
+          ${!isMultiLine ? `
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Tool ID / Specs</td>
             <td><strong>${escapeHtml(toolId)}</strong> — ${escapeHtml(toolName)}</td>
@@ -152,13 +227,15 @@ export function generateNotificationTemplate(
             <td style="color: #64748b; font-weight: 600;">Unit Price</td>
             <td>${formatCurrency(unitPrice)}</td>
           </tr>
-          <tr style="border-bottom: 2px solid #cbd5e1; background-color: #f8fafc;">
-            <td style="color: #0f2b35; font-weight: 800; font-size: 15px;">Total Order Value</td>
-            <td style="font-weight: 800; font-size: 16px; color: #0f766e;">${formatCurrency(totalPrice)}</td>
-          </tr>
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Guaranteed Tool Life</td>
             <td><strong>${escapeHtml(ratedLife)} ${escapeHtml(lifeUom)}</strong> (Vendor benchmark)</td>
+          </tr>
+          ` : ''}
+          ${descriptionHtml}
+          <tr style="border-bottom: 2px solid #cbd5e1; background-color: #f8fafc;">
+            <td style="color: #0f2b35; font-weight: 800; font-size: 15px;">Total Order Value</td>
+            <td style="font-weight: 800; font-size: 16px; color: #0f766e;">${formatCurrency(totalPrice)}</td>
           </tr>
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Prepared / Submitted By</td>
@@ -169,6 +246,9 @@ export function generateNotificationTemplate(
             <td>${escapeHtml(expectedDelivery)}</td>
           </tr>
         </table>
+
+        ${itemsHtml}
+        ${attachmentsHtml}
       `;
 
       const html = renderEmailLayout("PO Awaiting CEO/MD Approval", "Action Required", "#ea580c", bodyHtml, ctaUrl, "Review & Approve PO in TMS");
@@ -178,14 +258,10 @@ STATUS: PENDING CEO/MD APPROVAL
 PO Number: ${poNo}
 Linked PR: ${prNo}
 Vendor: ${vendorName}
-Tool: ${toolId} - ${toolName}
-Quantity: ${qty} pcs
-Unit Price: ${formatCurrency(unitPrice)}
 Total Order Value: ${formatCurrency(totalPrice)}
-Guaranteed Tool Life: ${ratedLife} ${lifeUom}
 Prepared By: ${placedBy}
 Expected Delivery: ${expectedDelivery}
-
+${description ? `Notes: ${description}\n` : ""}${attachments.length > 0 ? `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}\n` : ""}
 Please review and authorize this purchase order in AI-TMS:
 ${ctaUrl}`;
 
@@ -203,11 +279,35 @@ ${ctaUrl}`;
       const priority = payload.priority || "Normal";
       const requestedBy = payload.requested_by || "Employee";
       const reason = payload.reason || "Stock replenish";
+      const description = payload.description || "";
+      const attachments: any[] = Array.isArray(payload.attachments) ? payload.attachments : [];
       const requiredDate = payload.required_date || "Earliest";
       const currentAvail = payload.current_avail ?? "N/A";
       const ctaUrl = `${baseUrl}/dashboard/p2p?tab=pr&pr_no=${encodeURIComponent(prNo)}`;
 
       const subject = `[TMS] New Purchase Requisition Awaiting Approval — ${prNo}`;
+
+      let attachmentsHtml = "";
+      if (attachments.length > 0) {
+        attachmentsHtml = `
+          <div style="margin-top: 16px; padding: 12px; background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+            <div style="font-size: 13px; font-weight: 700; color: #166534; margin-bottom: 6px;">
+              📎 Attached Quotation / Tech Documents (${attachments.length})
+            </div>
+            <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #15803d;">
+              ${attachments.map((att: any) => {
+                const downloadUrl = (att.url || "").startsWith("http") ? att.url : `${baseUrl}${att.url || ''}`;
+                const sizeText = att.size ? `(${Math.round(att.size / 1024)} KB)` : "";
+                return `<li style="margin-bottom: 4px;">
+                  <a href="${escapeHtml(downloadUrl)}" target="_blank" style="color: #047857; font-weight: 700; text-decoration: underline;">
+                    ${escapeHtml(att.name || "Quotation File")}
+                  </a> ${escapeHtml(sizeText)}
+                </li>`;
+              }).join("")}
+            </ul>
+          </div>
+        `;
+      }
 
       const bodyHtml = `
         <div style="font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 16px;">
@@ -243,11 +343,19 @@ ${ctaUrl}`;
             <td style="color: #64748b; font-weight: 600;">Required By Date</td>
             <td>${escapeHtml(requiredDate)}</td>
           </tr>
-          <tr>
+          <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="color: #64748b; font-weight: 600;">Reason / Justification</td>
             <td>${escapeHtml(reason)}</td>
           </tr>
+          ${description ? `
+          <tr>
+            <td style="color: #64748b; font-weight: 600;">Technical Specs / Notes</td>
+            <td style="color: #334155; white-space: pre-line;">${escapeHtml(description)}</td>
+          </tr>
+          ` : ''}
         </table>
+
+        ${attachmentsHtml}
       `;
 
       const html = renderEmailLayout("New PR Awaiting Approval", "PR Pending", "#2563eb", bodyHtml, ctaUrl, "Review PR in TMS");
@@ -259,8 +367,9 @@ Current Available Stock: ${currentAvail}
 Priority: ${priority}
 Required By: ${requiredDate}
 Reason: ${reason}
-
-Review in AI-TMS: ${ctaUrl}`;
+${description ? `Technical Specs: ${description}\n` : ""}${attachments.length > 0 ? `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}\n` : ""}
+Please review and authorize in AI-TMS:
+${ctaUrl}`;
 
       return { subject, html, text };
     }

@@ -22,6 +22,8 @@ export async function GET(req: Request) {
         pr.qty,
         pr.required_date,
         pr.reason,
+        pr.description,
+        COALESCE(pr.attachments, '[]'::jsonb) AS attachments,
         pr.priority,
         pr.requested_by,
         pr.status,
@@ -72,6 +74,8 @@ export async function POST(req: Request) {
     const qty = Number(body.qty);
     const requiredDate = body.required_date || null;
     const reason = String(body.reason || "").trim();
+    const description = String(body.description || "").trim();
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
     const priority = ["Normal", "High", "Urgent"].includes(body.priority) ? body.priority : "Normal";
 
     if (!toolId) {
@@ -107,11 +111,24 @@ export async function POST(req: Request) {
 
     const inserted = await queryOne(
       `INSERT INTO p2p_pr (
-        pr_no, tool_id, qty, required_date, reason, priority, requested_by, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING_APPROVAL')
+        pr_no, tool_id, qty, required_date, reason, description, attachments, priority, requested_by, status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING_APPROVAL')
       RETURNING *`,
-      [prNo, toolId, qty, requiredDate, reason, priority, requestedBy]
+      [prNo, toolId, qty, requiredDate, reason, description, JSON.stringify(attachments), priority, requestedBy]
     );
+
+    // Link any newly uploaded attachment records with this prNo
+    if (attachments.length > 0) {
+      const attachmentIds = attachments
+        .map((a: any) => Number(a.id))
+        .filter((id: number) => !isNaN(id) && id > 0);
+      if (attachmentIds.length > 0) {
+        await query(
+          "UPDATE p2p_attachments SET entity_id = $1 WHERE id = ANY($2::int[])",
+          [prNo, attachmentIds]
+        );
+      }
+    }
 
     // Asynchronously queue PR_SUBMITTED notification event (never blocks PR creation)
     const inv = await queryOne<{ avail: number }>(
@@ -131,6 +148,8 @@ export async function POST(req: Request) {
         qty,
         required_date: requiredDate,
         reason,
+        description,
+        attachments,
         priority,
         requested_by: requestedBy,
         current_avail: inv?.avail ?? 0,
