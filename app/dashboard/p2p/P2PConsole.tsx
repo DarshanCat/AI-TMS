@@ -240,17 +240,18 @@ export default function P2PConsole({
   const userRole = (currentUser.role || "operator").toLowerCase();
   const userEmail = (currentUser.email || "").toLowerCase();
 
-  const isDirectCEO = userRole === "ceo" || userRole === "md" || userEmail.includes("aravind") || userEmail.startsWith("hrd@");
-  const isDirectPlantHead = userRole === "plant_head" || userEmail.includes("rajesh.l");
-  const isDirectAccounts = userRole === "accounts" || userEmail.includes("accounts@");
-  const isDirectStores = userRole === "stores" || userRole === "store_keeper";
-  const isDirectTMS = userEmail.includes("ravi.s") || userRole === "tms_manager" || userRole === "qa_inspector";
-  const isDirectEngineer = userRole === "engineer";
-  const isSuperAdmin = userRole === "super_admin" && !isDirectCEO;
-  const isGlobalAdmin = ((userRole === "admin" && !isDirectTMS && !isDirectPlantHead && !isDirectAccounts && !isDirectStores && !isDirectCEO) || isSuperAdmin);
+  const isSuperAdmin = userRole === "super_admin";
+  const isGlobalAdmin = userRole === "admin" || isSuperAdmin || isAdmin;
+  const isDirectCEO = (userRole === "ceo" || userRole === "md" || userEmail.includes("aravind") || userEmail.startsWith("hrd@")) && !isGlobalAdmin;
+  const isDirectPlantHead = (userRole === "plant_head" || userEmail.includes("rajesh.l")) && !isGlobalAdmin;
+  const isDirectAccounts = (userRole === "accounts" || userEmail.includes("accounts@")) && !isGlobalAdmin;
+  const isDirectStores = (userRole === "stores" || userRole === "store_keeper") && !isGlobalAdmin;
+  const isDirectTMS = (userRole === "tms_manager" || userRole === "qa_inspector") && !isGlobalAdmin;
+  const isDirectEngineer = userRole === "engineer" && !isGlobalAdmin;
 
   // Natural corporate role persona
   const naturalPersona: RolePerspective = 
+    isGlobalAdmin ? "ALL" :
     isDirectPlantHead ? "PLANT_HEAD" :
     isDirectCEO ? "CEO" :
     isDirectAccounts ? "ACCOUNTS" :
@@ -304,11 +305,11 @@ export default function P2PConsole({
     }
   }, [allowedTabs, activeTab]);
 
-  // Role Action Permissions
-  const canRaisePR = ["TMS_QA", "ENGINEER", "ALL"].includes(effectiveRole) || isDirectTMS || isDirectEngineer || isGlobalAdmin;
+  // Role Action Permissions: Admin and Super Admin have full authority across all stages
+  const canRaisePR = true;
   const canAuthorizePR = ["PLANT_HEAD", "ALL"].includes(effectiveRole) && (isDirectPlantHead || isGlobalAdmin);
   const canCreatePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
-  const canApprovePO = ["CEO", "ALL"].includes(effectiveRole) && (isDirectCEO || isSuperAdmin);
+  const canApprovePO = ["CEO", "ALL"].includes(effectiveRole) && (isDirectCEO || isGlobalAdmin);
   const canPlacePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
   const canInwardGRN = ["STORES", "TMS_QA", "ALL"].includes(effectiveRole) && (isDirectStores || isDirectTMS || isGlobalAdmin);
   const canRecordPayment = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
@@ -317,8 +318,8 @@ export default function P2PConsole({
 
   // Role title & description for contextual portal banner
   let rolePortalTitle = "Full Procure-to-Pay Tooling Pipeline (Global View)";
-  let rolePortalDesc = "Overview of all tooling requisition, PO, inwarding, QA, and stock lifecycle stages.";
-  let roleBadge = "System Admin 🛠️";
+  let rolePortalDesc = "Full authority over Requisitions, Purchase Orders, Goods Receipt, QA Inspection, and Payments.";
+  let roleBadge = isSuperAdmin ? "Super Admin 👑" : "System Admin 🛠️";
 
   if (effectiveRole === "PLANT_HEAD") {
     rolePortalTitle = "Plant Head Requisition Authorization Portal";

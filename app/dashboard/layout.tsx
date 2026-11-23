@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 
 const ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
-  ["Tool Entries", "/dashboard/inbox"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -25,6 +25,7 @@ const ADMIN_NAV: [string, string][] = [
 
 const PLANT_HEAD_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -35,6 +36,7 @@ const PLANT_HEAD_NAV: [string, string][] = [
 
 const CEO_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -46,6 +48,7 @@ const CEO_NAV: [string, string][] = [
 
 const ACCOUNTS_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Vendors 🏢", "/dashboard/vendors"],
   ["Tool Inventory", "/dashboard/inventory"],
@@ -65,7 +68,7 @@ const STORES_NAV: [string, string][] = [
 
 const TMS_QA_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
-  ["Tool Entries", "/dashboard/inbox"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -79,6 +82,7 @@ const TMS_QA_NAV: [string, string][] = [
 
 const ENGINEER_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],
