@@ -88,8 +88,8 @@ export default async function DashboardPage() {
         status, 
         vendor_name, 
         created_at, 
-        total_value as amount, 
-        created_by as creator
+        total_estimated_value as amount, 
+        requested_by as creator
       FROM p2p_pr
       ORDER BY id DESC
       LIMIT 10;
