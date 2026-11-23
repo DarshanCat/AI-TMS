@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { LOGS, type LogSpec, type FieldSpec } from "./logs";
 import ToolIdAutocomplete from "./ToolIdAutocomplete";
 import { parseLogFile } from "./parseLogFile";
@@ -61,13 +61,131 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
   const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [returnsRefresh, setReturnsRefresh] = useState(0);
 
+  // Draft persistence state
+  const [draftRestoredAt, setDraftRestoredAt] = useState<string | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const isLoadedRef = useRef(false);
+
   const headerFields = active.fields.filter((f) => f.scope === "header");
   const rowFields = active.fields.filter((f) => f.scope === "row");
   const isInward = active.key === "inward";
 
+  const getDraftKey = useCallback((logKey: string) => `tms_inbox_draft_${logKey}`, []);
+
+  // Restore draft when active tab changes or on mount
+  const restoreDraft = useCallback((logKey: string, logSpec: LogSpec) => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = localStorage.getItem(getDraftKey(logKey));
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
+          // Check if there is actual non-empty content
+          const hasContent = parsed.rows.some((r: RowDraft) => r.tool_id && r.tool_id.trim() !== "") ||
+            Object.values(parsed.header || {}).some((v) => typeof v === "string" && v.trim() !== "" && v !== today());
+          if (hasContent) {
+            setHeader(parsed.header || initHeader(logSpec));
+            setRows(parsed.rows);
+            setDraftRestoredAt(parsed.savedAt || new Date().toISOString());
+            setDraftSavedAt(new Date(parsed.savedAt || Date.now()).toLocaleTimeString());
+            return true;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to restore inbox draft:", e);
+    }
+    setDraftRestoredAt(null);
+    setDraftSavedAt(null);
+    return false;
+  }, [getDraftKey]);
+
+  // Initial load on mount
+  useEffect(() => {
+    restoreDraft(active.key, active);
+    isLoadedRef.current = true;
+  }, [active.key, active, restoreDraft]);
+
+  // Auto-save draft on header or rows change (debounced 600ms)
+  useEffect(() => {
+    if (!isLoadedRef.current || typeof window === "undefined") return;
+
+    // Check if there's any non-default content to save
+    const hasTools = rows.some((r) => r.tool_id.trim() !== "");
+    const hasHeader = Object.entries(header).some(([k, v]) => {
+      if (!v || v.trim() === "") return false;
+      if (v === today()) return false;
+      const f = active.fields.find((field) => field.key === k);
+      if (f?.type === "select" && f.options?.[0] === v) return false;
+      return true;
+    });
+
+    const timer = setTimeout(() => {
+      try {
+        if (hasTools || hasHeader) {
+          const draft = {
+            savedAt: new Date().toISOString(),
+            header,
+            rows,
+          };
+          localStorage.setItem(getDraftKey(active.key), JSON.stringify(draft));
+          setDraftSavedAt(new Date().toLocaleTimeString());
+        } else {
+          // If cleaned out completely, remove draft
+          localStorage.removeItem(getDraftKey(active.key));
+          setDraftSavedAt(null);
+          setDraftRestoredAt(null);
+        }
+      } catch (err) {
+        console.warn("Failed to auto-save draft:", err);
+      }
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [header, rows, active.key, active.fields, getDraftKey]);
+
+  // Manual save draft handler
+  const saveDraftManually = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const draft = {
+        savedAt: new Date().toISOString(),
+        header,
+        rows,
+      };
+      localStorage.setItem(getDraftKey(active.key), JSON.stringify(draft));
+      const now = new Date().toLocaleTimeString();
+      setDraftSavedAt(now);
+      setSummary(`Draft saved at ${now} (${rows.length} row(s))`);
+    } catch {
+      setSummary("Failed to save draft to local storage.");
+    }
+  };
+
+  // Discard / Clear draft handler
+  const clearDraft = () => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.removeItem(getDraftKey(active.key));
+    } catch {}
+    setHeader(initHeader(active));
+    setRows([initRow(active)]);
+    setDraftRestoredAt(null);
+    setDraftSavedAt(null);
+    setResults(null);
+    setSummary("Draft discarded. Fresh form loaded.");
+  };
+
   function pick(log: LogSpec) {
-    setActive(log); setHeader(initHeader(log)); setRows([initRow(log)]);
-    setResults(null); setSummary(""); setUploadWarnings([]);
+    setActive(log);
+    setResults(null);
+    setSummary("");
+    setUploadWarnings([]);
+    const restored = restoreDraft(log.key, log);
+    if (!restored) {
+      setHeader(initHeader(log));
+      setRows([initRow(log)]);
+    }
   }
   const setH = (k: string, v: string) => setHeader((h) => ({ ...h, [k]: v }));
   const setRTool = (i: number, v: string) => setRows((rs) => rs.map((r, j) => j === i ? { ...r, tool_id: v, resolvedName: undefined } : r));
@@ -233,6 +351,14 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
         return remaining.length > 0 ? remaining : [initRow(active)];
       });
 
+      if (failedKeys.size === 0) {
+        try {
+          localStorage.removeItem(getDraftKey(active.key));
+          setDraftRestoredAt(null);
+          setDraftSavedAt(null);
+        } catch {}
+      }
+
       if (active.key === "return") setReturnsRefresh((n) => n + 1);
     } catch {
       setSummary("Network error — is the dev server running?");
@@ -288,8 +414,75 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
       </div>
 
       <div className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-head">{active.title}</div>
+        <div className="panel-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <span>{active.title}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, textTransform: "none", fontWeight: "normal" }}>
+            {draftSavedAt && (
+              <span className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span style={{ color: "#16a34a", fontSize: 12 }}>●</span> Auto-saved {draftSavedAt}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={saveDraftManually}
+              className="btn-ghost"
+              style={{ padding: "2px 8px", fontSize: 11, borderRadius: 4, border: "1px solid var(--line)" }}
+              title="Save current progress as draft"
+            >
+              💾 Save Draft
+            </button>
+            <button
+              type="button"
+              onClick={clearDraft}
+              className="btn-ghost"
+              style={{ padding: "2px 8px", fontSize: 11, borderRadius: 4, border: "1px solid var(--line)", color: "#dc2626" }}
+              title="Discard draft and reset"
+            >
+              🗑️ Clear
+            </button>
+          </div>
+        </div>
         <div className="panel-pad">
+          {draftRestoredAt && (
+            <div
+              style={{
+                background: "#eff6ff",
+                border: "1px solid #bfdbfe",
+                borderRadius: 6,
+                padding: "8px 12px",
+                marginBottom: 14,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                fontSize: 12,
+                color: "#1e40af",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 15 }}>💾</span>
+                <span>
+                  <strong>Unsaved Draft Restored:</strong> Recovered your previous entries from{" "}
+                  {new Date(draftRestoredAt).toLocaleTimeString()} ({rows.filter((r) => r.tool_id.trim()).length} tool item(s)). You can continue editing or clear it.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={clearDraft}
+                style={{
+                  background: "#fff",
+                  border: "1px solid #93c5fd",
+                  borderRadius: 4,
+                  padding: "3px 8px",
+                  color: "#dc2626",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Discard Draft
+              </button>
+            </div>
+          )}
           <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>{active.blurb}</p>
           {isInward && (
             <p className="muted" style={{ marginTop: -6, fontSize: 12 }}>
@@ -565,7 +758,21 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
               <input type="file" accept=".xlsx,.xls" onChange={handleFileUpload} style={{ display: "none" }} />
             </label>
             <button className="btn-ghost" style={{ border: "1px solid var(--line)", cursor: "pointer" }} onClick={addRow}>+ Add row</button>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ border: "1px solid var(--line)", cursor: "pointer" }}
+              onClick={saveDraftManually}
+              title="Save current changes as draft"
+            >
+              💾 Save Draft
+            </button>
             <div className="spacer" />
+            {draftSavedAt && (
+              <span className="muted" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span style={{ color: "#16a34a" }}>✓</span> Draft saved {draftSavedAt}
+              </span>
+            )}
             {summary && <span className="muted" style={{ fontSize: 13 }}>{summary}</span>}
             <button
               className="btn"

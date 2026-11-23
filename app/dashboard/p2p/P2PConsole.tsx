@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import type { SessionUser } from "@/lib/auth";
 import NotificationCenter from "./NotificationCenter";
 
@@ -399,6 +399,168 @@ export default function P2PConsole({
     }
   ]);
 
+  // PR Draft Persistence
+  const [prDraftSavedAt, setPrDraftSavedAt] = useState<string | null>(null);
+  const [prDraftRestoredAt, setPrDraftRestoredAt] = useState<string | null>(null);
+  const [hasSavedPRDraft, setHasSavedPRDraft] = useState(false);
+
+  // Check saved draft on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem("tms_pr_draft");
+      if (raw) {
+        const p = JSON.parse(raw);
+        const hasData =
+          (p.vendorName && p.vendorName.trim() !== "") ||
+          (p.quotationNo && p.quotationNo.trim() !== "") ||
+          (Array.isArray(p.lines) && p.lines.some((l: any) => l.tool_id && l.tool_id.trim() !== ""));
+        if (hasData) {
+          setHasSavedPRDraft(true);
+          setPrDraftSavedAt(new Date(p.savedAt || Date.now()).toLocaleTimeString());
+        }
+      }
+    } catch (e) {
+      console.warn("Error reading PR draft:", e);
+    }
+  }, []);
+
+  // Restore PR Draft handler
+  const restorePRDraft = useCallback(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      const raw = localStorage.getItem("tms_pr_draft");
+      if (!raw) return false;
+      const p = JSON.parse(raw);
+      if (p) {
+        setPrVendorName(p.vendorName || "");
+        setPrQuotationNo(p.quotationNo || "");
+        setPrQuotationDate(p.quotationDate || "");
+        setPrPriority(p.priority || "Normal");
+        setPrRequiredDate(p.requiredDate || "");
+        setPrReason(p.reason || "");
+        setPrDescription(p.description || "");
+        setPrAttachments(Array.isArray(p.attachments) ? p.attachments : []);
+        if (Array.isArray(p.lines) && p.lines.length > 0) {
+          setPrLines(p.lines);
+        }
+        setPrDraftRestoredAt(p.savedAt || new Date().toISOString());
+        setPrDraftSavedAt(new Date(p.savedAt || Date.now()).toLocaleTimeString());
+        setHasSavedPRDraft(true);
+        return true;
+      }
+    } catch (err) {
+      console.warn("Failed to restore PR draft:", err);
+    }
+    return false;
+  }, []);
+
+  // Discard PR Draft handler
+  const discardPRDraft = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.removeItem("tms_pr_draft");
+    } catch {}
+    setHasSavedPRDraft(false);
+    setPrDraftRestoredAt(null);
+    setPrDraftSavedAt(null);
+    setPrVendorName("");
+    setPrQuotationNo("");
+    setPrQuotationDate("");
+    setPrPriority("Normal");
+    setPrRequiredDate("");
+    setPrReason("");
+    setPrDescription("");
+    setPrAttachments([]);
+    setPrLines([
+      {
+        lineId: "prline-1",
+        tool_id: "",
+        tool_name: "",
+        qty: 1,
+        unit_price: 0,
+        notes: "",
+      },
+    ]);
+  }, []);
+
+  // Auto-save PR draft when typing in modal (debounced 600ms)
+  useEffect(() => {
+    if (!showPRModal || typeof window === "undefined") return;
+
+    const hasData =
+      prVendorName.trim() !== "" ||
+      prQuotationNo.trim() !== "" ||
+      prReason.trim() !== "" ||
+      prDescription.trim() !== "" ||
+      prAttachments.length > 0 ||
+      prLines.some((l) => l.tool_id.trim() !== "");
+
+    const timer = setTimeout(() => {
+      try {
+        if (hasData) {
+          const draft = {
+            savedAt: new Date().toISOString(),
+            vendorName: prVendorName,
+            quotationNo: prQuotationNo,
+            quotationDate: prQuotationDate,
+            priority: prPriority,
+            requiredDate: prRequiredDate,
+            reason: prReason,
+            description: prDescription,
+            attachments: prAttachments,
+            lines: prLines,
+          };
+          localStorage.setItem("tms_pr_draft", JSON.stringify(draft));
+          const timeStr = new Date().toLocaleTimeString();
+          setPrDraftSavedAt(timeStr);
+          setHasSavedPRDraft(true);
+        }
+      } catch (err) {
+        console.warn("Failed to auto-save PR draft:", err);
+      }
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [
+    showPRModal,
+    prVendorName,
+    prQuotationNo,
+    prQuotationDate,
+    prPriority,
+    prRequiredDate,
+    prReason,
+    prDescription,
+    prAttachments,
+    prLines,
+  ]);
+
+  // Manual save PR draft handler
+  const savePRDraftManually = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const draft = {
+        savedAt: new Date().toISOString(),
+        vendorName: prVendorName,
+        quotationNo: prQuotationNo,
+        quotationDate: prQuotationDate,
+        priority: prPriority,
+        requiredDate: prRequiredDate,
+        reason: prReason,
+        description: prDescription,
+        attachments: prAttachments,
+        lines: prLines,
+      };
+      localStorage.setItem("tms_pr_draft", JSON.stringify(draft));
+      const timeStr = new Date().toLocaleTimeString();
+      setPrDraftSavedAt(timeStr);
+      setHasSavedPRDraft(true);
+      setMsg({ ok: true, text: `PR Draft saved successfully at ${timeStr}.` });
+    } catch {
+      setMsg({ ok: false, text: "Failed to save PR draft." });
+    }
+  };
+
   // Autocomplete known vendors from master tools and existing PRs
   const knownVendors = useMemo(() => {
     const vendors = new Set<string>();
@@ -711,6 +873,12 @@ export default function P2PConsole({
         text: `Requisition ${data.pr?.pr_no || ""} raised for ${vendor}! Notification dispatched to Plant Head for approval.`
       });
       setShowPRModal(false);
+      try {
+        localStorage.removeItem("tms_pr_draft");
+      } catch {}
+      setHasSavedPRDraft(false);
+      setPrDraftRestoredAt(null);
+      setPrDraftSavedAt(null);
       resetPRForm();
       refreshData();
     } catch (err: any) {
@@ -1733,16 +1901,42 @@ export default function P2PConsole({
           <div className="panel-head">
             <span>Purchase Requisitions (PR) Register ({prs.length})</span>
             {canRaisePR && (
-              <button
-                onClick={() => {
-                  resetPRForm();
-                  setShowPRModal(true);
-                }}
-                className="btn"
-                style={{ fontSize: 12, padding: "5px 12px" }}
-              >
-                + Raise New PR
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {hasSavedPRDraft && (
+                  <button
+                    onClick={() => {
+                      restorePRDraft();
+                      setShowPRModal(true);
+                    }}
+                    className="btn"
+                    style={{
+                      fontSize: 12,
+                      padding: "5px 12px",
+                      background: "#f59e0b",
+                      borderColor: "#d97706",
+                      color: "#fff",
+                      boxShadow: "0 1px 3px rgba(245,158,11,0.3)",
+                    }}
+                    title="Resume previously saved PR draft"
+                  >
+                    📝 Resume PR Draft {prDraftSavedAt ? `(${prDraftSavedAt})` : ""}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (hasSavedPRDraft) {
+                      restorePRDraft();
+                    } else {
+                      resetPRForm();
+                    }
+                    setShowPRModal(true);
+                  }}
+                  className="btn"
+                  style={{ fontSize: 12, padding: "5px 12px" }}
+                >
+                  + Raise New PR
+                </button>
+              </div>
             )}
           </div>
 
@@ -1767,16 +1961,33 @@ export default function P2PConsole({
                     <td colSpan={9} style={{ textAlign: "center", padding: 36, color: "var(--ink-soft)" }}>
                       <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>No purchase requisitions raised yet.</div>
                       <div style={{ fontSize: 13, marginBottom: 16 }}>Click below to raise your first requisition for any registered tool in the master.</div>
-                      <button
-                        onClick={() => {
-                          resetPRForm();
-                          setShowPRModal(true);
-                        }}
-                        className="btn"
-                        style={{ margin: "0 auto" }}
-                      >
-                        + Raise New PR
-                      </button>
+                      <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
+                        {hasSavedPRDraft && (
+                          <button
+                            onClick={() => {
+                              restorePRDraft();
+                              setShowPRModal(true);
+                            }}
+                            className="btn"
+                            style={{ background: "#f59e0b", borderColor: "#d97706", color: "#fff" }}
+                          >
+                            📝 Resume PR Draft {prDraftSavedAt ? `(${prDraftSavedAt})` : ""}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            if (hasSavedPRDraft) {
+                              restorePRDraft();
+                            } else {
+                              resetPRForm();
+                            }
+                            setShowPRModal(true);
+                          }}
+                          className="btn"
+                        >
+                          + Raise New PR
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -2801,13 +3012,81 @@ export default function P2PConsole({
                   Single Supplier Requisition: Specify vendor quotation details and add multiple tool lines.
                 </div>
               </div>
-              <button
-                onClick={() => setShowPRModal(false)}
-                style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
-              >
-                ✕
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {prDraftSavedAt && (
+                  <span style={{ fontSize: 11, color: "#16a34a", fontWeight: 600 }}>
+                    ● Auto-saved {prDraftSavedAt}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    savePRDraftManually();
+                    setShowPRModal(false);
+                  }}
+                  style={{
+                    background: "#f1f5f9",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 4,
+                    padding: "4px 10px",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "#334155",
+                    cursor: "pointer",
+                  }}
+                  title="Save current progress and close modal"
+                >
+                  💾 Save Draft &amp; Close
+                </button>
+                <button
+                  onClick={() => setShowPRModal(false)}
+                  style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
+
+            {prDraftRestoredAt && (
+              <div
+                style={{
+                  background: "#fef3c7",
+                  border: "1px solid #fde68a",
+                  borderRadius: 6,
+                  padding: "10px 14px",
+                  marginBottom: 16,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  fontSize: 12,
+                  color: "#92400e",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 16 }}>💾</span>
+                  <span>
+                    <strong>Unsaved PR Draft Restored:</strong> Recovered your previous form progress from{" "}
+                    {new Date(prDraftRestoredAt).toLocaleTimeString()} ({prLines.filter((l) => l.tool_id).length} tool item(s) for vendor &ldquo;{prVendorName || "Unnamed"}&rdquo;).
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={discardPRDraft}
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #f59e0b",
+                    borderRadius: 4,
+                    padding: "3px 8px",
+                    color: "#dc2626",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Discard Draft
+                </button>
+              </div>
+            )}
 
             <div
               style={{
@@ -3192,38 +3471,64 @@ export default function P2PConsole({
               </div>
 
               {/* Action Buttons */}
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => setShowPRModal(false)}
-                  style={{
-                    background: "#f0f4f8",
-                    border: "1px solid #ccc",
-                    borderRadius: 6,
-                    padding: "9px 16px",
-                    cursor: "pointer",
-                    fontWeight: 600,
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  style={{
-                    background: "#1e4e5c",
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: 6,
-                    padding: "9px 22px",
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: loading ? "not-allowed" : "pointer",
-                    boxShadow: "0 2px 4px rgba(30,78,92,0.3)",
-                  }}
-                >
-                  {loading ? "Submitting..." : "🚀 Submit to Plant Head for Approval"}
-                </button>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 20 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={savePRDraftManually}
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: 6,
+                      padding: "8px 14px",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      color: "#1e293b",
+                    }}
+                  >
+                    💾 Save as Draft
+                  </button>
+                  {prDraftSavedAt && (
+                    <span style={{ fontSize: 11, color: "#16a34a" }}>
+                      ✓ Saved {prDraftSavedAt}
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowPRModal(false)}
+                    style={{
+                      background: "#f0f4f8",
+                      border: "1px solid #ccc",
+                      borderRadius: 6,
+                      padding: "9px 16px",
+                      cursor: "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    style={{
+                      background: "#1e4e5c",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "9px 22px",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: loading ? "not-allowed" : "pointer",
+                      boxShadow: "0 2px 4px rgba(30,78,92,0.3)",
+                    }}
+                  >
+                    {loading ? "Submitting..." : "🚀 Submit to Plant Head for Approval"}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
