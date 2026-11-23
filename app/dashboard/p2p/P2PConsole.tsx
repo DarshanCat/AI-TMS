@@ -20,10 +20,13 @@ interface ToolMasterItem {
 
 interface AttachmentItem {
   id: number;
-  name: string;
-  url: string;
+  name?: string;
+  url?: string;
   size?: number;
   type?: string;
+  file_name?: string;
+  file_size?: number;
+  file_type?: string;
 }
 
 interface POLineItem {
@@ -2059,30 +2062,35 @@ export default function P2PConsole({
                           )}
                           {pr.attachments && pr.attachments.length > 0 && (
                             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                              {pr.attachments.map((att) => (
-                                <a
-                                  key={att.id}
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  style={{
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    color: "#047857",
-                                    background: "#dcfce7",
-                                    border: "1px solid #86efac",
-                                    borderRadius: 4,
-                                    padding: "2px 6px",
-                                    textDecoration: "none",
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 3,
-                                  }}
-                                  title={`Click to view/download ${att.name}`}
-                                >
-                                  📎 {att.name}
-                                </a>
-                              ))}
+                              {pr.attachments.map((att) => {
+                                const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
+                                const fileName = att.name || att.file_name || "Attachment";
+                                return (
+                                  <a
+                                    key={att.id}
+                                    href={fileUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    download={fileName}
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      color: "#047857",
+                                      background: "#dcfce7",
+                                      border: "1px solid #86efac",
+                                      borderRadius: 4,
+                                      padding: "2px 6px",
+                                      textDecoration: "none",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                    title={`Click to view/download ${fileName}`}
+                                  >
+                                    📎 {fileName}
+                                  </a>
+                                );
+                              })}
                             </div>
                           )}
                         </td>
@@ -2300,30 +2308,35 @@ export default function P2PConsole({
                           )}
                           {po.attachments && po.attachments.length > 0 && (
                             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                              {po.attachments.map((att) => (
-                                <a
-                                  key={att.id}
-                                  href={att.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  style={{
-                                    fontSize: 10,
-                                    fontWeight: 700,
-                                    color: "#047857",
-                                    background: "#dcfce7",
-                                    border: "1px solid #86efac",
-                                    borderRadius: 4,
-                                    padding: "2px 6px",
-                                    textDecoration: "none",
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 3,
-                                  }}
-                                  title={`Click to view/download ${att.name}`}
-                                >
-                                  📎 {att.name}
-                                </a>
-                              ))}
+                              {po.attachments.map((att) => {
+                                const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
+                                const fileName = att.name || att.file_name || "Attachment";
+                                return (
+                                  <a
+                                    key={att.id}
+                                    href={fileUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    download={fileName}
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      color: "#047857",
+                                      background: "#dcfce7",
+                                      border: "1px solid #86efac",
+                                      borderRadius: 4,
+                                      padding: "2px 6px",
+                                      textDecoration: "none",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 3,
+                                    }}
+                                    title={`Click to view/download ${fileName}`}
+                                  >
+                                    📎 {fileName}
+                                  </a>
+                                );
+                              })}
                             </div>
                           )}
                         </td>
@@ -4167,32 +4180,39 @@ export default function P2PConsole({
                     📎 Attached Quotations &amp; Technical Drawings ({selectedPRForReview.attachments.length})
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    {selectedPRForReview.attachments.map((att) => (
-                      <a
-                        key={att.id}
-                        href={att.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 8,
-                          padding: "6px 10px",
-                          background: "#ffffff",
-                          border: "1px solid #cbd5e1",
-                          borderRadius: 4,
-                          color: "#047857",
-                          fontWeight: 700,
-                          fontSize: 12,
-                          textDecoration: "none",
-                        }}
-                      >
-                        <span>📄</span>
-                        <span>{att.name}</span>
-                        {att.size && <span style={{ fontSize: 11, color: "#64748b" }}>({Math.round(att.size / 1024)} KB)</span>}
-                        <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb" }}>Click to open ➔</span>
-                      </a>
-                    ))}
+                    {selectedPRForReview.attachments.map((att) => {
+                      const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
+                      const fileName = att.name || att.file_name || "Attachment";
+                      const fileSize = att.size || att.file_size;
+                      return (
+                        <a
+                          key={att.id}
+                          href={fileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={fileName}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            padding: "8px 12px",
+                            background: "#ffffff",
+                            border: "1px solid #cbd5e1",
+                            borderRadius: 6,
+                            color: "#047857",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            textDecoration: "none",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span style={{ fontSize: 16 }}>📄</span>
+                          <span style={{ wordBreak: "break-all" }}>{fileName}</span>
+                          {fileSize && <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>({Math.round(fileSize / 1024)} KB)</span>}
+                          <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>Download / Open ➔</span>
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -4420,32 +4440,39 @@ export default function P2PConsole({
                   📎 Attached Vendor Quotations &amp; Commercial Proformas ({selectedPOForCEO.attachments.length})
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {selectedPOForCEO.attachments.map((att) => (
-                    <a
-                      key={att.id}
-                      href={att.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "7px 12px",
-                        background: "#ffffff",
-                        border: "1px solid #cbd5e1",
-                        borderRadius: 4,
-                        color: "#047857",
-                        fontWeight: 700,
-                        fontSize: 12,
-                        textDecoration: "none",
-                      }}
-                    >
-                      <span>📄</span>
-                      <span>{att.name}</span>
-                      {att.size && <span style={{ fontSize: 11, color: "#64748b" }}>({Math.round(att.size / 1024)} KB)</span>}
-                      <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb" }}>Click to open file ➔</span>
-                    </a>
-                  ))}
+                  {selectedPOForCEO.attachments.map((att) => {
+                    const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
+                    const fileName = att.name || att.file_name || "Attachment";
+                    const fileSize = att.size || att.file_size;
+                    return (
+                      <a
+                        key={att.id}
+                        href={fileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={fileName}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "8px 12px",
+                          background: "#ffffff",
+                          border: "1px solid #cbd5e1",
+                          borderRadius: 6,
+                          color: "#047857",
+                          fontWeight: 700,
+                          fontSize: 12,
+                          textDecoration: "none",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span style={{ fontSize: 16 }}>📄</span>
+                        <span style={{ wordBreak: "break-all" }}>{fileName}</span>
+                        {fileSize && <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>({Math.round(fileSize / 1024)} KB)</span>}
+                        <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>Download / Open ➔</span>
+                      </a>
+                    );
+                  })}
                 </div>
               </div>
             )}
