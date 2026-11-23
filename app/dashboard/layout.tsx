@@ -5,9 +5,9 @@ import { getCurrentUser } from "@/lib/auth";
 
 const ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
-  ["Tool Entries", "/dashboard/inbox"],
   ["Tool Master 📋", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],
   ["Movement Ledger", "/dashboard/ledger"],
@@ -56,15 +56,16 @@ const ACCOUNTS_NAV: [string, string][] = [
 
 const STORES_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Tool Inventory", "/dashboard/inventory"],
-  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Movement Ledger", "/dashboard/ledger"],
   ["Daily Register", "/dashboard/daily"],
 ];
 
 const TMS_QA_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
+  ["Tool Entries", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
@@ -122,15 +123,15 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const email = (user.email || "").toLowerCase();
   const rawRole = (user.role || "operator").toLowerCase();
 
-  const isCEO = rawRole === "ceo" || rawRole === "md" || email.includes("aravind") || email.startsWith("hrd@");
-  const isPlantHead = rawRole === "plant_head" || email.includes("rajesh.l");
-  const isAccounts = rawRole === "accounts" || email.includes("accounts@");
-  const isStores = rawRole === "stores" || rawRole === "store_keeper";
-  const isTMS = email.includes("ravi.s") || rawRole === "tms_manager" || rawRole === "qa_inspector";
-  const isEngineer = rawRole === "engineer";
-  const isSuperAdmin = rawRole === "super_admin" && !isCEO;
-  const isAdmin = ((rawRole === "admin" && !isTMS && !isPlantHead && !isAccounts && !isStores) || isSuperAdmin);
-  const isViewer = rawRole === "viewer";
+  const isSuperAdmin = rawRole === "super_admin";
+  const isAdmin = rawRole === "admin" || isSuperAdmin;
+  const isCEO = (rawRole === "ceo" || rawRole === "md" || email.includes("aravind") || email.startsWith("hrd@")) && !isAdmin;
+  const isPlantHead = (rawRole === "plant_head" || email.includes("rajesh.l")) && !isAdmin;
+  const isAccounts = (rawRole === "accounts" || email.includes("accounts@")) && !isAdmin;
+  const isStores = (rawRole === "stores" || rawRole === "store_keeper") && !isAdmin;
+  const isTMS = (rawRole === "tms_manager" || rawRole === "qa_inspector") && !isAdmin;
+  const isEngineer = rawRole === "engineer" && !isAdmin;
+  const isViewer = rawRole === "viewer" && !isAdmin;
 
   let roleBadge = "Operator";
   let badgeBg = "#245366";

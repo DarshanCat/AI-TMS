@@ -2,14 +2,24 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { query } from "@/lib/db";
 import { runEngine, toolIdBase } from "@/lib/engine";
+import { getCurrentUser } from "@/lib/auth";
 import type { Txn, InventoryRow } from "@/types";
 
 export async function POST(req: Request) {
   try {
+    const currentUser = await getCurrentUser();
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return NextResponse.json({ ok: false, posted: 0, blocked: 0, errors: ["Not authenticated"], results: [] }, { status: 401 });
+    let authEmail: string | undefined;
+
+    const { data: { user: sbUser } } = await supabase.auth.getUser();
+    if (sbUser?.email) {
+      authEmail = sbUser.email;
+    } else if (currentUser?.email) {
+      authEmail = currentUser.email;
+    }
+
+    if (!authEmail) {
+      return NextResponse.json({ ok: false, posted: 0, blocked: 0, errors: ["Not authenticated. Please sign in."], results: [] }, { status: 401 });
     }
 
     let body: { txns?: Txn[] };
@@ -88,7 +98,7 @@ export async function POST(req: Request) {
         p_tool_id: toolId,
         p_txn_type: txn.type,
         p_qty: Number(txn.qty),
-        p_person: txn.person ?? user.email?.split("@")[0] ?? "",
+        p_person: txn.person ?? authEmail.split("@")[0] ?? "",
         p_machine: txn.machine ?? "",
         p_tofrom: txn.tofrom ?? "",
         p_dc: txn.dc ?? "",
