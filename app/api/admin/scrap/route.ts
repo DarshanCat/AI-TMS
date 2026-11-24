@@ -4,7 +4,8 @@ import { query } from "@/lib/db";
 
 async function requireAdmin() {
   const user = await getCurrentUser();
-  if (!user || (user.role !== "admin" && user.role !== "super_admin")) return null;
+  const role = (user?.role || "").toLowerCase();
+  if (!user || (role !== "admin" && role !== "super_admin" && role !== "engineer" && role !== "tool_engineer")) return null;
   return user;
 }
 

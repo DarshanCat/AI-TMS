@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 
-const ADMIN_NAV: [string, string][] = [
+const SUPER_ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
   ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
@@ -23,12 +23,29 @@ const ADMIN_NAV: [string, string][] = [
   ["User Access 👥", "/dashboard/users"],
 ];
 
-const PLANT_HEAD_NAV: [string, string][] = [
+const ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
   ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Master 📋", "/dashboard/master"],
+  ["Tool Inventory", "/dashboard/inventory"],
+  ["Movement Ledger", "/dashboard/ledger"],
+  ["Tool Desk", "/dashboard/tool-desk"],
+  ["In Use Tools", "/dashboard/prepare"],
+  ["Scrap Register", "/dashboard/scrap"],
+  ["Vendors", "/dashboard/vendors"],
+  ["Forecasting", "/dashboard/forecasting"],
+  ["Reports", "/dashboard/reports"],
+  ["Daily Register", "/dashboard/daily"],
+  ["Nomenclature", "/dashboard/nomenclature"],
+  ["Audit Records", "/dashboard/audit"],
+];
+
+const PLANT_HEAD_NAV: [string, string][] = [
+  ["Dashboard", "/dashboard"],
+  ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
+  ["Notifications 🔔", "/dashboard/notifications"],
   ["Tool Inventory", "/dashboard/inventory"],
   ["Reports", "/dashboard/reports"],
   ["Forecasting", "/dashboard/forecasting"],
@@ -36,10 +53,9 @@ const PLANT_HEAD_NAV: [string, string][] = [
 
 const CEO_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
-  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
   ["Notifications 🔔", "/dashboard/notifications"],
-  ["Tool Master 📋", "/dashboard/master"],
+  ["Tool Master 📋 (View)", "/dashboard/master"],
   ["Tool Inventory", "/dashboard/inventory"],
   ["Reports", "/dashboard/reports"],
   ["Forecasting", "/dashboard/forecasting"],
@@ -48,8 +64,8 @@ const CEO_NAV: [string, string][] = [
 
 const ACCOUNTS_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
-  ["Tool Entries (Log)", "/dashboard/inbox"],
   ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
+  ["Tool Master 📋 (View)", "/dashboard/master"],
   ["Vendors 🏢", "/dashboard/vendors"],
   ["Tool Inventory", "/dashboard/inventory"],
   ["Movement Ledger", "/dashboard/ledger"],
@@ -59,11 +75,8 @@ const ACCOUNTS_NAV: [string, string][] = [
 
 const STORES_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
-  ["Tool Entries (Log)", "/dashboard/inbox"],
-  ["Procure-to-Pay (P2P) 🛒", "/dashboard/p2p"],
-  ["Tool Inventory", "/dashboard/inventory"],
-  ["Movement Ledger", "/dashboard/ledger"],
-  ["Daily Register", "/dashboard/daily"],
+  ["Goods Inward (GRN) 📦", "/dashboard/p2p?tab=grn"],
+  ["Notifications 🔔", "/dashboard/notifications"],
 ];
 
 const TMS_QA_NAV: [string, string][] = [
@@ -106,7 +119,6 @@ const VIEWER_NAV: [string, string][] = [
   ["Daily Register", "/dashboard/daily"],
   ["Nomenclature", "/dashboard/nomenclature"],
   ["Audit Records", "/dashboard/audit"],
-  ["Tool Entries (Log)", "/dashboard/inbox"],
 ];
 
 const OPERATOR_NAV: [string, string][] = [
@@ -128,14 +140,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const rawRole = (user.role || "operator").toLowerCase();
 
   const isSuperAdmin = rawRole === "super_admin";
-  const isAdmin = rawRole === "admin" || isSuperAdmin;
-  const isCEO = (rawRole === "ceo" || rawRole === "md" || email.includes("aravind") || email.startsWith("hrd@")) && !isAdmin;
-  const isPlantHead = (rawRole === "plant_head" || email.includes("rajesh.l")) && !isAdmin;
-  const isAccounts = (rawRole === "accounts" || email.includes("accounts@")) && !isAdmin;
-  const isStores = (rawRole === "stores" || rawRole === "store_keeper") && !isAdmin;
-  const isTMS = (rawRole === "tms_manager" || rawRole === "qa_inspector") && !isAdmin;
-  const isEngineer = rawRole === "engineer" && !isAdmin;
-  const isViewer = rawRole === "viewer" && !isAdmin;
+  const isToolEngineer = rawRole === "admin" || rawRole === "tool_engineer" || rawRole === "engineer";
+  const isAdmin = isToolEngineer || isSuperAdmin;
+  const isCEO = (rawRole === "ceo" || rawRole === "md" || email.includes("aravind") || email.startsWith("hrd@")) && !isSuperAdmin;
+  const isPlantHead = (rawRole === "plant_head" || email.includes("rajesh.l")) && !isAdmin && !isCEO;
+  const isAccounts = (rawRole === "accounts" || email.includes("accounts@")) && !isAdmin && !isCEO;
+  const isStores = (rawRole === "stores" || rawRole === "store_keeper") && !isAdmin && !isCEO;
+  const isTMS = (rawRole === "tms_manager" || rawRole === "qa_inspector") && !isAdmin && !isCEO;
+  const isViewer = rawRole === "viewer" && !isAdmin && !isCEO;
 
   let roleBadge = "Operator";
   let badgeBg = "#245366";
@@ -145,13 +157,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (isSuperAdmin) {
     roleBadge = "Super Admin 👑";
     badgeBg = "linear-gradient(135deg, #7c3aed, #4f46e5)";
-    navItems = ADMIN_NAV;
-    navHeading = "System Administration";
+    navItems = SUPER_ADMIN_NAV;
+    navHeading = "Super Administration";
   } else if (isAdmin) {
-    roleBadge = "Admin 🛠️";
+    roleBadge = "Tool Engineer 🛠️";
     badgeBg = "#2e7d5b";
     navItems = ADMIN_NAV;
-    navHeading = "System Administration";
+    navHeading = "Tool Engineering & Ops";
   } else if (isCEO) {
     roleBadge = "CEO / MD 👔";
     badgeBg = "linear-gradient(135deg, #4c1d95, #6d28d9)";
@@ -171,17 +183,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
     roleBadge = "Stores 📦";
     badgeBg = "#8a5a12";
     navItems = STORES_NAV;
-    navHeading = "Stores & Inward Receipts";
+    navHeading = "Stores Goods Inward (GRN)";
   } else if (isTMS) {
     roleBadge = "Inward & QA Head 🔬";
     badgeBg = "#047857";
     navItems = TMS_QA_NAV;
     navHeading = "Tool PR, Inward & QA";
-  } else if (isEngineer) {
-    roleBadge = "Engineer ⚡";
-    badgeBg = "#d97706";
-    navItems = ENGINEER_NAV;
-    navHeading = "Tool Room & Laser Marking";
   } else if (isViewer) {
     roleBadge = "Viewer 👁️";
     badgeBg = "#0284c7";
@@ -248,7 +255,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <header style={{ height: 52, borderBottom: "1px solid var(--line)", background: "var(--panel)", display: "flex", alignItems: "center", padding: "0 24px" }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: "var(--ink-soft)" }}>
-            Tool Management System · {isSuperAdmin ? "Super Administrator Console" : isAdmin ? "Administrator Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
+            Tool Management System · {isSuperAdmin ? "Super Administrator Console" : isAdmin ? "Tool Engineering & Ops Console" : isCEO ? "Executive Management Console" : isPlantHead ? "Plant Operations & Approvals Console" : isAccounts ? "Accounts & Commercial Console" : isStores ? "Stores Goods Receipt (GRN) Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
           </div>
           <div style={{ flex: 1 }} />
           <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>

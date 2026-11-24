@@ -19,11 +19,10 @@ export default async function UsersPage() {
   const currentUser = await getCurrentUser();
   if (!currentUser) redirect("/login");
   const isSuperAdmin = currentUser.role === "super_admin";
-  const isAdmin = currentUser.role === "admin" || isSuperAdmin;
-  if (!isAdmin && currentUser.role !== "viewer") {
-    redirect("/dashboard/inbox"); // Operators cannot access user administration
+  if (!isSuperAdmin) {
+    redirect("/dashboard"); // Only Super Admin can access user access & manage roles
   }
-  const isReadOnly = currentUser.role === "viewer";
+  const isReadOnly = false;
 
   const rawUsers = await query(`
     SELECT id, email, name, role, is_active, created_at, last_sign_in

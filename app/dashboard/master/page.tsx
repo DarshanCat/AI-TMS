@@ -49,7 +49,8 @@ export interface ScrapRow {
 
 export default async function MasterPage() {
   const user = await getCurrentUser();
-  const isAdmin = user?.role === "admin";
+  const rawRole = (user?.role || "").toLowerCase();
+  const isAdmin = rawRole === "admin" || rawRole === "super_admin" || rawRole === "engineer" || rawRole === "tool_engineer";
 
   // 1. Fetch active master tools (permanent storage location, supplier & life ratings)
   const masterTools = await query<MasterToolRow>(`

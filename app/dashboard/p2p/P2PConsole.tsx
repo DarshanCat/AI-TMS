@@ -271,13 +271,13 @@ export default function P2PConsole({
   const allowedTabs: P2PTab[] = useMemo(() => {
     switch (effectiveRole) {
       case "PLANT_HEAD":
-        return ["PR", "PO"];
+        return ["PR"];
       case "CEO":
         return ["PO", "PR"];
       case "ACCOUNTS":
         return ["PO", "PR", "GRN"];
       case "STORES":
-        return ["GRN", "PO"];
+        return ["GRN"];
       case "TMS_QA":
         return ["QA", "GRN", "PR", "ENGRAVING"];
       case "ENGINEER":
@@ -1006,6 +1006,51 @@ export default function P2PConsole({
           vendor_rated_life: pr.expected_life > 0 ? pr.expected_life : 60,
           life_uom: "Meters",
           notes: pr.description || pr.reason || "",
+        }
+      ]);
+    }
+    setShowPOModal(true);
+  };
+
+  // Open PO modal to revise a rejected PO (Accounts team)
+  const startRevisePO = (po: POItem) => {
+    setPoPrId(po.pr_id || null);
+    setPoVendorName(po.vendor_name || "");
+    setPoVendorCode("");
+    setPoDeliveryTerms(po.delivery_terms || "Door Delivery - Freight Paid");
+    setPoExpectedDelivery(po.expected_delivery ? po.expected_delivery.slice(0, 10) : "");
+    const rejectionNotice = po.ceo_remarks ? `[Revision after CEO feedback: "${po.ceo_remarks}"]` : "[Revised PO]";
+    setPoDescription(po.description ? `${rejectionNotice} - ${po.description}` : rejectionNotice);
+    setPoAttachments(po.attachments || []);
+
+    if (po.items && po.items.length > 0) {
+      setPoLines(
+        po.items.map((it: any, idx: number) => ({
+          lineId: "line-" + Date.now() + "-" + idx,
+          pr_id: it.pr_id || po.pr_id || null,
+          pr_no: it.pr_no || po.pr_no || "",
+          tool_id: it.tool_id,
+          tool_name: it.tool_name || it.tool_id,
+          qty: it.qty || 1,
+          unit_price: Number(it.unit_price) || 0,
+          vendor_rated_life: it.vendor_rated_life || 60,
+          life_uom: it.life_uom || "Meters",
+          notes: it.notes || "",
+        }))
+      );
+    } else {
+      setPoLines([
+        {
+          lineId: "line-" + Date.now(),
+          pr_id: po.pr_id || null,
+          pr_no: po.pr_no || "",
+          tool_id: po.tool_id,
+          tool_name: po.tool_name || po.tool_id,
+          qty: po.qty,
+          unit_price: po.unit_price || 0,
+          vendor_rated_life: po.vendor_rated_life || 60,
+          life_uom: po.life_uom || "Meters",
+          notes: po.description || "",
         }
       ]);
     }
@@ -2370,6 +2415,11 @@ export default function P2PConsole({
                           >
                             {po.status === "PENDING_CEO_APPROVAL" ? "PENDING CEO & MD" : po.status}
                           </span>
+                          {po.status === "REJECTED_BY_CEO" && (
+                            <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 4, background: "#fef2f2", padding: "4px 8px", borderRadius: 4, border: "1px solid #fecaca" }}>
+                              <strong>CEO Remarks:</strong> {po.ceo_remarks || "Rejected during executive review. Please review pricing/terms and revise."}
+                            </div>
+                          )}
                           {po.ceo_approved_by && (
                             <div style={{ fontSize: 10, color: "var(--ink-soft)", marginTop: 2 }}>
                               CEO Auth: {po.ceo_approved_by}
@@ -2457,6 +2507,30 @@ export default function P2PConsole({
                                 }}
                               >
                                 🚀 Mark Order Placed with Vendor
+                              </button>
+                            )}
+
+                            {/* Accounts: Revise & Resubmit Rejected PO */}
+                            {po.status === "REJECTED_BY_CEO" && canCreatePO && (
+                              <button
+                                onClick={() => startRevisePO(po)}
+                                style={{
+                                  background: "#b45309",
+                                  color: "#fff",
+                                  border: "none",
+                                  borderRadius: 4,
+                                  padding: "5px 12px",
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  boxShadow: "0 2px 4px rgba(180,83,9,0.3)",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                }}
+                                title="Open PO with CEO remarks to adjust pricing, terms, quantities or attachment and re-submit"
+                              >
+                                🔄 Revise &amp; Re-submit PO
                               </button>
                             )}
 

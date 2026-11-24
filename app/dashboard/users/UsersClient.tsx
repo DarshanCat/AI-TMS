@@ -358,16 +358,13 @@ export default function UsersClient({
                           >
                             <option value="operator">Operator</option>
                             <option value="viewer">Viewer (Read-only)</option>
-                            <option value="manager">Manager (PR & Inward)</option>
-                            <option value="plant_head">Plant Head 🏭 (PR Approval)</option>
-                            <option value="accounts">Accounts 💳 (PO & Payment)</option>
-                            <option value="stores">Stores 📦 (GRN Inward)</option>
-                            <option value="tms_manager">TMS Manager 🔬 (QA Sign-off)</option>
-                            <option value="engineer">Engineer ⚡ (Laser Engraving)</option>
+                            <option value="stores">Stores 📦 (GRN Inward Only)</option>
+                            <option value="plant_head">Plant Head 🏭 (PR Approval Only)</option>
+                            <option value="accounts">Accounts 💳 (PO & Payment - View Master)</option>
                             <option value="ceo">CEO / MD 👔 (PO Approval)</option>
-                            <option value="admin">Admin 🛠️</option>
+                            <option value="admin">Tool Engineer 🛠️ (Full Tool Access - No Role Changes)</option>
                             {isSuperAdmin && (
-                              <option value="super_admin">Super Admin 👑 (CEO / MD)</option>
+                              <option value="super_admin">Super Admin 👑 (CEO / MD / Role Management)</option>
                             )}
                           </select>
                         ) : !isSelf && !canModifyTarget ? (
@@ -478,15 +475,13 @@ export default function UsersClient({
                 >
                   <option value="operator">Operator (Issue, Receive, Inward, Scrap, Regrind entries)</option>
                   <option value="viewer">Viewer (Read-only access)</option>
-                  <option value="manager">Manager (Raise PR, Verify Inward & Master)</option>
+                  <option value="stores">Stores Team 📦 (Goods Receipt Note / GRN Inward Only)</option>
                   <option value="plant_head">Plant Head 🏭 (PR Requisition Approval Authority)</option>
-                  <option value="accounts">Accounts Team 💳 (PO Creation, Order Placement, Payment Record)</option>
-                  <option value="stores">Stores Team 📦 (Goods Receipt Note / Inward Consignments)</option>
-                  <option value="tms_manager">TMS Manager 🔬 (Technical QA & Dimensions Inspection)</option>
-                  <option value="engineer">Engineer ⚡ (Shank Laser Engraving & Master Inward)</option>
-                  <option value="admin">Admin 🛠️ (Full administrative access)</option>
+                  <option value="accounts">Accounts Team 💳 (PO Creation, Order Placement, Payment Record - View Master)</option>
+                  <option value="ceo">CEO / MD 👔 (PO Approval Authority)</option>
+                  <option value="admin">Tool Engineer 🛠️ (PR, QA, Inward, Entry Log & Full Tool Master Edit/Delete)</option>
                   {isSuperAdmin && (
-                    <option value="super_admin">Super Admin 👑 (CEO / MD / Unrestricted Console Access)</option>
+                    <option value="super_admin">Super Admin 👑 (Full Authority & User Role Management)</option>
                   )}
                 </select>
               </div>

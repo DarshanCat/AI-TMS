@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
 
-// Helper: Ensure caller is an active admin
+// Helper: Ensure caller is an active admin or tool engineer
 async function requireAdmin() {
   const user = await getCurrentUser();
-  if (!user || (user.role !== "admin" && user.role !== "super_admin")) {
+  const role = (user?.role || "").toLowerCase();
+  if (!user || (role !== "admin" && role !== "super_admin" && role !== "engineer" && role !== "tool_engineer")) {
     return null;
   }
   return user;
