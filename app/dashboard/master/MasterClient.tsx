@@ -364,6 +364,32 @@ export default function MasterClient({
     }
   }
 
+  async function handleRecalculateABC() {
+    if (!confirm("Run system auto-calculation of Tool Categories (A, B, C) based on actual shop-floor issue frequency and active usage?")) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/tools/recalculate-abc", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to auto-calculate ABC categories");
+
+      if (Array.isArray(data.tools)) {
+        const catMap = new Map<string, string>(data.tools.map((t: any) => [t.tool_id, t.category]));
+        setTools((prev) =>
+          prev.map((t) => ({
+            ...t,
+            category: catMap.get(t.tool_id) || t.category,
+          }))
+        );
+      }
+      setMsg({ ok: true, text: data.message });
+    } catch (err: any) {
+      setMsg({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // Handlers: Regrind
   async function handleAddRegrind(e: React.FormEvent) {
     e.preventDefault();
@@ -612,19 +638,45 @@ export default function MasterClient({
 
         <div style={{ flex: 1 }} />
         {activeTab === "master" && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: "#6c7a89" }}>Category:</span>
-            <select
-              className="input"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as any)}
-              style={{ padding: "6px 10px", fontSize: 12, fontWeight: 700, borderRadius: 6, minWidth: 160 }}
-            >
-              <option value="ALL">All Categories ({tools.length})</option>
-              <option value="A">🔴 A · High Use ({tools.filter(t => (t.category || "B").toUpperCase() === "A").length})</option>
-              <option value="B">🟡 B · Medium Use ({tools.filter(t => (t.category || "B").toUpperCase() === "B").length})</option>
-              <option value="C">🔵 C · Rare Use ({tools.filter(t => (t.category || "B").toUpperCase() === "C").length})</option>
-            </select>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#6c7a89" }}>Category:</span>
+              <select
+                className="input"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as any)}
+                style={{ padding: "6px 10px", fontSize: 12, fontWeight: 700, borderRadius: 6, minWidth: 160 }}
+              >
+                <option value="ALL">All Categories ({tools.length})</option>
+                <option value="A">🔴 A · High Use ({tools.filter(t => (t.category || "B").toUpperCase() === "A").length})</option>
+                <option value="B">🟡 B · Medium Use ({tools.filter(t => (t.category || "B").toUpperCase() === "B").length})</option>
+                <option value="C">🔵 C · Rare Use ({tools.filter(t => (t.category || "B").toUpperCase() === "C").length})</option>
+              </select>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleRecalculateABC}
+                disabled={busy}
+                style={{
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  borderRadius: 6,
+                  border: "1px solid #cbd5e1",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  cursor: busy ? "not-allowed" : "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  whiteSpace: "nowrap",
+                }}
+                title="Recalculate A/B/C categories based on shop-floor issue frequency and active usage"
+              >
+                ⚡ Auto-Calculate ABC
+              </button>
+            )}
           </div>
         )}
         <input

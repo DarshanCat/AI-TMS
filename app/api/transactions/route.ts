@@ -155,6 +155,32 @@ export async function POST(req: Request) {
             console.error("Error updating expected_life for inward tool:", updateErr);
           }
         }
+
+        // Auto-recalculate Tool Category on ISSUE based on actual consumption
+        if (txn.type === "ISSUE") {
+          try {
+            await query(`
+              WITH stats AS (
+                SELECT 
+                  COALESCE(SUM(qty) FILTER (WHERE txn_type = 'ISSUE'), 0) AS issued_qty,
+                  COUNT(id) FILTER (WHERE txn_type = 'ISSUE') AS issue_txns
+                FROM tool_ledger
+                WHERE tool_id = $1
+              )
+              UPDATE tool_master
+              SET category = CASE 
+                WHEN s.issued_qty >= 8 OR s.issue_txns >= 4 THEN 'A'
+                WHEN s.issued_qty >= 2 OR s.issue_txns >= 2 THEN 'B'
+                ELSE category
+              END,
+              updated_at = NOW()
+              FROM stats s
+              WHERE tool_master.tool_id = $1
+            `, [toolId]);
+          } catch (catErr) {
+            console.error("Error auto-updating tool category on issue:", catErr);
+          }
+        }
         results.push({
           id: toolId,
           ok: true,
