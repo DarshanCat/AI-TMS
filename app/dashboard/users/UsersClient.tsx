@@ -364,7 +364,7 @@ export default function UsersClient({
                             <option value="ceo">CEO / MD 👔 (PO Approval)</option>
                             <option value="admin">Tool Engineer 🛠️ (Full Tool Access - No Role Changes)</option>
                             {isSuperAdmin && (
-                              <option value="super_admin">Super Admin 👑 (CEO / MD / Role Management)</option>
+                              <option value="super_admin">Super Admin 👑 (System Administrator & Role Management)</option>
                             )}
                           </select>
                         ) : !isSelf && !canModifyTarget ? (
@@ -481,7 +481,7 @@ export default function UsersClient({
                   <option value="ceo">CEO / MD 👔 (PO Approval Authority)</option>
                   <option value="admin">Tool Engineer 🛠️ (PR, QA, Inward, Entry Log & Full Tool Master Edit/Delete)</option>
                   {isSuperAdmin && (
-                    <option value="super_admin">Super Admin 👑 (Full Authority & User Role Management)</option>
+                    <option value="super_admin">Super Admin 👑 (System Administrator & Role Management)</option>
                   )}
                 </select>
               </div>

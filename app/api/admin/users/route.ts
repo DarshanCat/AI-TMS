@@ -54,6 +54,8 @@ export async function POST(req: Request) {
       "tms_manager",
       "manager",
       "engineer",
+      "ceo",
+      "md",
     ];
     let role = allowedRoles.includes(body.role) ? body.role : "operator";
     if (role === "super_admin" && !isSuperAdmin) {
@@ -158,6 +160,8 @@ export async function PATCH(req: Request) {
         "tms_manager",
         "manager",
         "engineer",
+        "ceo",
+        "md",
       ];
       let nextRole = allowedRoles.includes(body.role) ? body.role : "operator";
       if (nextRole === "super_admin" && !isSuperAdmin) {
