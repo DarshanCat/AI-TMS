@@ -20,6 +20,7 @@ export default function MasterClient({
 }) {
   const [activeTab, setActiveTab] = useState<"master" | "regrind" | "scrap">("master");
   const [q, setQ] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"ALL" | "A" | "B" | "C">("ALL");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -37,6 +38,7 @@ export default function MasterClient({
   // Add Tool Form
   const [newToolId, setNewToolId] = useState("");
   const [newToolName, setNewToolName] = useState("");
+  const [newToolCategory, setNewToolCategory] = useState<"A" | "B" | "C">("B");
   const [newToolType, setNewToolType] = useState("Solid Carbide");
   const [newToolLoc, setNewToolLoc] = useState("VSPL store");
   const [newToolVendor, setNewToolVendor] = useState("");
@@ -47,11 +49,13 @@ export default function MasterClient({
   const [newToolLifeUom, setNewToolLifeUom] = useState("Meters");
   const [newToolCurrentLife, setNewToolCurrentLife] = useState("");
   const [newToolMaxRegrind, setNewToolMaxRegrind] = useState("0");
+  const [newToolRegrindCount, setNewToolRegrindCount] = useState("0");
   const [newToolQty, setNewToolQty] = useState(1);
 
   // Edit Tool Form
   const [editToolId, setEditToolId] = useState("");
   const [editName, setEditName] = useState("");
+  const [editCategory, setEditCategory] = useState<"A" | "B" | "C">("B");
   const [editType, setEditType] = useState("");
   const [editLoc, setEditLoc] = useState("");
   const [editVendor, setEditVendor] = useState("");
@@ -62,6 +66,7 @@ export default function MasterClient({
   const [editLifeUom, setEditLifeUom] = useState("Meters");
   const [editCurrentLife, setEditCurrentLife] = useState("");
   const [editMaxRegrind, setEditMaxRegrind] = useState("0");
+  const [editRegrindCount, setEditRegrindCount] = useState("0");
 
   // Add Regrind Form
   const [regrindToolId, setRegrindToolId] = useState("");
@@ -107,12 +112,17 @@ export default function MasterClient({
 
   // Filtering
   const filtTools = tools.filter((t) => {
+    if (categoryFilter !== "ALL") {
+      const toolCat = (t.category || "B").toUpperCase();
+      if (toolCat !== categoryFilter) return false;
+    }
     const s = q.trim().toLowerCase();
     if (!s) return true;
     return (
       t.tool_id.toLowerCase().includes(s) ||
       t.name.toLowerCase().includes(s) ||
       t.type.toLowerCase().includes(s) ||
+      (t.category || "").toLowerCase().includes(s) ||
       t.storage_location.toLowerCase().includes(s) ||
       (t.vendor || "").toLowerCase().includes(s) ||
       (t.brand || "").toLowerCase().includes(s) ||
@@ -166,6 +176,7 @@ export default function MasterClient({
         body: JSON.stringify({
           tool_id: newToolId.trim(),
           name: newToolName.trim() || newToolId.trim(),
+          category: newToolCategory,
           type: newToolType.trim(),
           loc: newToolLoc.trim(),
           vendor: newToolVendor.trim(),
@@ -176,6 +187,7 @@ export default function MasterClient({
           life_uom: newToolLifeUom.trim() || "Meters",
           current_life: curLife || 0,
           max_regrind: Number(newToolMaxRegrind) || 0,
+          regrind_count: Number(newToolRegrindCount) || 0,
           avail: Number(newToolQty) || 0,
           life: curLife,
         }),
@@ -187,6 +199,7 @@ export default function MasterClient({
         tool_id: newToolId.trim(),
         name: newToolName.trim() || newToolId.trim(),
         type: newToolType.trim(),
+        category: newToolCategory,
         storage_location: newToolLoc.trim(),
         vendor: newToolVendor.trim(),
         brand: newToolBrand.trim(),
@@ -196,6 +209,7 @@ export default function MasterClient({
         life_uom: newToolLifeUom.trim() || "Meters",
         current_life: curLife || 0,
         max_regrind: Number(newToolMaxRegrind) || 0,
+        regrind_count: Number(newToolRegrindCount) || 0,
         status: "Available",
         avail: Number(newToolQty) || 0,
         inuse: 0,
@@ -207,6 +221,7 @@ export default function MasterClient({
       setShowAddTool(false);
       setNewToolId("");
       setNewToolName("");
+      setNewToolCategory("B");
       setNewToolVendor("");
       setNewToolBrand("");
       setNewToolSupplierCode("");
@@ -215,7 +230,8 @@ export default function MasterClient({
       setNewToolLifeUom("Meters");
       setNewToolCurrentLife("");
       setNewToolMaxRegrind("0");
-      setMsg({ ok: true, text: `Tool ${newRow.tool_id} registered into Master catalog with supplier details & rated life!` });
+      setNewToolRegrindCount("0");
+      setMsg({ ok: true, text: `Tool ${newRow.tool_id} (Category ${newToolCategory}) registered into Master catalog with Purchase Price ₹ and regrind capacity!` });
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
     } finally {
@@ -227,6 +243,7 @@ export default function MasterClient({
     setShowEditTool(t);
     setEditToolId(t.tool_id);
     setEditName(t.name);
+    setEditCategory((["A", "B", "C"].includes((t.category || "").toUpperCase()) ? (t.category.toUpperCase() as "A" | "B" | "C") : "B"));
     setEditType(t.type);
     setEditLoc(t.storage_location);
     setEditVendor(t.vendor || "");
@@ -237,6 +254,7 @@ export default function MasterClient({
     setEditLifeUom(t.life_uom || "Meters");
     setEditCurrentLife(t.current_life !== null ? String(t.current_life) : (t.life !== null ? String(t.life) : ""));
     setEditMaxRegrind(t.max_regrind !== undefined && t.max_regrind !== null ? String(t.max_regrind) : "0");
+    setEditRegrindCount(t.regrind_count !== undefined && t.regrind_count !== null ? String(t.regrind_count) : "0");
   }
 
   async function handleEditTool(e: React.FormEvent) {
@@ -259,6 +277,7 @@ export default function MasterClient({
           tool_id: showEditTool.tool_id,
           new_tool_id: cleanNewId,
           name: editName.trim(),
+          category: editCategory,
           type: editType.trim(),
           loc: editLoc.trim(),
           vendor: editVendor.trim(),
@@ -269,6 +288,7 @@ export default function MasterClient({
           life_uom: editLifeUom.trim() || "Meters",
           current_life: curLife || 0,
           max_regrind: Number(editMaxRegrind) || 0,
+          regrind_count: Number(editRegrindCount) || 0,
           life: curLife,
         }),
       });
@@ -284,6 +304,7 @@ export default function MasterClient({
                 ...t,
                 tool_id: finalId,
                 name: editName.trim(),
+                category: editCategory,
                 type: editType.trim(),
                 storage_location: editLoc.trim(),
                 vendor: editVendor.trim(),
@@ -294,6 +315,7 @@ export default function MasterClient({
                 life_uom: editLifeUom.trim() || "Meters",
                 current_life: curLife || 0,
                 max_regrind: Number(editMaxRegrind) || 0,
+                regrind_count: Number(editRegrindCount) || 0,
                 life: curLife,
               }
             : t
@@ -521,13 +543,17 @@ export default function MasterClient({
           <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Master Catalog</div>
           <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#1e4e5c" }}>{tools.length.toLocaleString()} tools</div>
         </div>
+        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #ef4444" }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Category ABC Breakdown</div>
+          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ color: "#b91c1c", background: "#fee2e2", padding: "2px 6px", borderRadius: 4 }}>A (High): {tools.filter(t => (t.category || "B").toUpperCase() === "A").length}</span>
+            <span style={{ color: "#b45309", background: "#fef3c7", padding: "2px 6px", borderRadius: 4 }}>B (Med): {tools.filter(t => (t.category || "B").toUpperCase() === "B").length}</span>
+            <span style={{ color: "#1d4ed8", background: "#dbeafe", padding: "2px 6px", borderRadius: 4 }}>C (Rare): {tools.filter(t => (t.category || "B").toUpperCase() === "C").length}</span>
+          </div>
+        </div>
         <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #00838f" }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Vendors & Brands</div>
           <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#00838f" }}>{activeVendorsCount} vendors · {activeBrandsCount} makes</div>
-        </div>
-        <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #3b82f6" }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Rated Tool Life</div>
-          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: "#3b82f6" }}>{toolsWithLifeRating} rated</div>
         </div>
         <div className="panel" style={{ padding: "14px 18px", borderLeft: "4px solid #27ae60" }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "#6c7a89", textTransform: "uppercase" }}>Total Catalog Valuation</div>
@@ -585,6 +611,22 @@ export default function MasterClient({
         </button>
 
         <div style={{ flex: 1 }} />
+        {activeTab === "master" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#6c7a89" }}>Category:</span>
+            <select
+              className="input"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as any)}
+              style={{ padding: "6px 10px", fontSize: 12, fontWeight: 700, borderRadius: 6, minWidth: 160 }}
+            >
+              <option value="ALL">All Categories ({tools.length})</option>
+              <option value="A">🔴 A · High Use ({tools.filter(t => (t.category || "B").toUpperCase() === "A").length})</option>
+              <option value="B">🟡 B · Medium Use ({tools.filter(t => (t.category || "B").toUpperCase() === "B").length})</option>
+              <option value="C">🔵 C · Rare Use ({tools.filter(t => (t.category || "B").toUpperCase() === "C").length})</option>
+            </select>
+          </div>
+        )}
         <input
           className="input"
           placeholder="Search records…"
@@ -601,16 +643,18 @@ export default function MasterClient({
             <thead>
               <tr>
                 <th>Tool ID</th>
+                <th>Category</th>
                 <th>Tool Name</th>
                 <th>Type</th>
                 <th>Permanent Storage Location</th>
                 <th>Supplier & Make</th>
-                <th className="right">Unit Price</th>
+                <th className="right">P Price (₹)</th>
                 <th className="right">Total Value</th>
                 <th className="right">In Store</th>
                 <th className="right">In Use</th>
                 <th className="right">Owned</th>
                 <th>Rated Capacity & Life Used</th>
+                <th>Regrind Cycles</th>
                 <th>Status</th>
                 {isAdmin && <th style={{ textAlign: "center" }}>Actions</th>}
               </tr>
@@ -626,6 +670,30 @@ export default function MasterClient({
                 return (
                   <tr key={t.tool_id}>
                     <td className="id" style={{ fontWeight: 700 }}>{t.tool_id}</td>
+                    <td>
+                      {(() => {
+                        const cat = (t.category || "B").toUpperCase();
+                        if (cat === "A") {
+                          return (
+                            <span style={{ background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca", padding: "2px 7px", borderRadius: 4, fontWeight: 800, fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3, whiteSpace: "nowrap" }}>
+                              🔴 A · High Use
+                            </span>
+                          );
+                        }
+                        if (cat === "C") {
+                          return (
+                            <span style={{ background: "#eff6ff", color: "#1e40af", border: "1px solid #bfdbfe", padding: "2px 7px", borderRadius: 4, fontWeight: 800, fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3, whiteSpace: "nowrap" }}>
+                              🔵 C · Rare Use
+                            </span>
+                          );
+                        }
+                        return (
+                          <span style={{ background: "#fffbeb", color: "#92400e", border: "1px solid #fde68a", padding: "2px 7px", borderRadius: 4, fontWeight: 800, fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3, whiteSpace: "nowrap" }}>
+                            🟡 B · Medium Use
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td>{t.name}</td>
                     <td className="muted" style={{ fontSize: 12 }}>{t.type}</td>
                     <td>
@@ -685,7 +753,7 @@ export default function MasterClient({
                         </div>
                       </div>
                     </td>
-                    <td className="num" style={{ fontWeight: 600, color: t.unit_price ? "#2c3e50" : "#95a5a6" }}>
+                    <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#166534" : "#95a5a6", fontSize: 13 }}>
                       {fmtCurrency(t.unit_price)}
                     </td>
                     <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#27ae60" : "#95a5a6" }}>
@@ -732,6 +800,23 @@ export default function MasterClient({
                       )}
                     </td>
                     <td>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                          <span style={{ fontWeight: 700, fontSize: 12, color: (t.regrind_count || 0) > 0 ? "#7c3aed" : "#334155", whiteSpace: "nowrap" }}>
+                            🔄 {t.regrind_count || 0} / {t.max_regrind || 0} times
+                          </span>
+                          {t.max_regrind > 0 && (t.regrind_count || 0) >= t.max_regrind && (
+                            <span style={{ fontSize: 9, background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca", padding: "1px 4px", borderRadius: 3, fontWeight: 800 }}>
+                              Limit Reached
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 10, color: "#94a3b8" }}>
+                          {t.max_regrind > 0 ? `Max: ${t.max_regrind} regrinds` : "No regrinding"}
+                        </span>
+                      </div>
+                    </td>
+                    <td>
                       <span className={"chip " + (t.status === "Available" ? "chip-avail" : t.status === "In Use" ? "chip-inuse" : "chip-wregr")}>
                         {t.status}
                       </span>
@@ -776,7 +861,7 @@ export default function MasterClient({
             })}
               {filtTools.length === 0 && (
                 <tr>
-                  <td colSpan={isAdmin ? 13 : 12} style={{ textAlign: "center", padding: 30, color: "#888" }}>
+                  <td colSpan={isAdmin ? 15 : 14} style={{ textAlign: "center", padding: 30, color: "#888" }}>
                     No matching master tools found.
                   </td>
                 </tr>
@@ -917,6 +1002,21 @@ export default function MasterClient({
               {/* Section 1: Tool Identification */}
               <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #e2e8f0" }}>
                 <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 8 }}>1. Tool Identification & Storage</div>
+                <div style={{ marginBottom: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                    Tool Category (ABC Movement Classification) *
+                  </label>
+                  <select
+                    className="input"
+                    style={{ width: "100%", fontWeight: 700 }}
+                    value={newToolCategory}
+                    onChange={(e) => setNewToolCategory(e.target.value as "A" | "B" | "C")}
+                  >
+                    <option value="A">🔴 Category A · High Use (Critical / Heavy Movement)</option>
+                    <option value="B">🟡 Category B · Medium Use (Standard Consumption)</option>
+                    <option value="C">🔵 Category C · Rare Use (Low / Specialized)</option>
+                  </select>
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Tool ID *</label>
@@ -978,13 +1078,13 @@ export default function MasterClient({
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Purchase Price (₹ INR)</label>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4, color: "#166534" }}>Purchase Price (P Price ₹ INR) *</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       className="input"
-                      style={{ width: "100%" }}
+                      style={{ width: "100%", fontWeight: 700 }}
                       placeholder="e.g. 5000"
                       value={newToolPrice}
                       onChange={(e) => setNewToolPrice(e.target.value)}
@@ -1028,7 +1128,7 @@ export default function MasterClient({
                     </select>
                   </div>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 8 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Cumulative Life Used</label>
                     <input
@@ -1055,9 +1155,23 @@ export default function MasterClient({
                     />
                   </div>
                 </div>
-                <div style={{ marginTop: 8 }}>
-                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Initial Opening Stock</label>
-                  <input type="number" min="0" className="input" style={{ width: "100%" }} value={newToolQty} onChange={(e) => setNewToolQty(Number(e.target.value))} />
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Times Regrinded (Current)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="0"
+                      value={newToolRegrindCount}
+                      onChange={(e) => setNewToolRegrindCount(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Initial Opening Stock</label>
+                    <input type="number" min="0" className="input" style={{ width: "100%" }} value={newToolQty} onChange={(e) => setNewToolQty(Number(e.target.value))} />
+                  </div>
                 </div>
               </div>
 
@@ -1083,6 +1197,22 @@ export default function MasterClient({
               <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: 6, marginBottom: 12, border: "1px solid #e2e8f0" }}>
                 <div style={{ fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase", marginBottom: 8 }}>1. Tool Identification & Location</div>
                 
+                <div style={{ marginBottom: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                    Tool Category (ABC Movement Classification) *
+                  </label>
+                  <select
+                    className="input"
+                    style={{ width: "100%", fontWeight: 700 }}
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as "A" | "B" | "C")}
+                  >
+                    <option value="A">🔴 Category A · High Use (Critical / Heavy Movement)</option>
+                    <option value="B">🟡 Category B · Medium Use (Standard Consumption)</option>
+                    <option value="C">🔵 Category C · Rare Use (Low / Specialized)</option>
+                  </select>
+                </div>
+
                 <div style={{ marginBottom: 10 }}>
                   <label style={{ fontSize: 12, fontWeight: 700, display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                     <span>Tool ID *</span>
@@ -1163,13 +1293,13 @@ export default function MasterClient({
                     />
                   </div>
                   <div>
-                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Unit Purchase Price (₹ INR)</label>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4, color: "#166534" }}>Purchase Price (P Price ₹ INR)</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       className="input"
-                      style={{ width: "100%" }}
+                      style={{ width: "100%", fontWeight: 700 }}
                       placeholder="e.g. 5000"
                       value={editPrice}
                       onChange={(e) => setEditPrice(e.target.value)}
@@ -1237,6 +1367,17 @@ export default function MasterClient({
                       onChange={(e) => setEditMaxRegrind(e.target.value)}
                     />
                   </div>
+                </div>
+                <div style={{ marginTop: 8 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Times Regrinded (Current Regrinds Count)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="input"
+                    style={{ width: "100%" }}
+                    value={editRegrindCount}
+                    onChange={(e) => setEditRegrindCount(e.target.value)}
+                  />
                 </div>
               </div>
 

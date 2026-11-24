@@ -17,6 +17,8 @@ export interface MasterToolRow {
   life_uom: string;
   current_life: number | null;
   max_regrind: number;
+  category: string;
+  regrind_count: number;
   status: string;
   avail: number;
   inuse: number;
@@ -67,6 +69,8 @@ export default async function MasterPage() {
       COALESCE(m.life_uom, 'Meters') AS life_uom,
       COALESCE(m.current_life, 0) AS current_life,
       COALESCE(m.max_regrind, 0) AS max_regrind,
+      COALESCE(m.category, 'B') AS category,
+      COALESCE(m.regrind_count, 0) AS regrind_count,
       COALESCE(i.status, 'Available') AS status,
       COALESCE(i.avail, 0) AS avail,
       COALESCE(i.inuse, 0) AS inuse,

@@ -10,6 +10,7 @@ interface PendingTool {
   person: string | null;
   issued_by: string | null;
   ts: string | null;
+  work_order: string | null;
   inuse: number;
   life: number | null;
   expected_life: number | null;
@@ -20,7 +21,15 @@ export default function PendingReturns({
   onAdd,
   refreshKey,
 }: {
-  onAdd: (toolId: string, machine: string, person: string, qty: number, recordedLife?: number | null, expectedLife?: number | null) => void;
+  onAdd: (
+    toolId: string,
+    machine: string,
+    person: string,
+    qty: number,
+    recordedLife?: number | null,
+    expectedLife?: number | null,
+    workOrder?: string | null
+  ) => void;
   refreshKey: number;
 }) {
   const [tools, setTools] = useState<PendingTool[]>([]);
@@ -52,12 +61,12 @@ export default function PendingReturns({
         const ids = (inv as any[]).map((t) => t.tool_id);
         const { data: ledger } = await supabase
           .from("tool_ledger")
-          .select("tool_id,machine,person,issued_by,ts")
+          .select("tool_id,machine,person,issued_by,ts,work_order")
           .in("tool_id", ids)
           .eq("txn_type", "ISSUE")
           .order("ts", { ascending: false });
 
-        const latestIssue = new Map<string, { machine: string | null; person: string | null; issued_by: string | null; ts: string | null }>();
+        const latestIssue = new Map<string, { machine: string | null; person: string | null; issued_by: string | null; ts: string | null; work_order: string | null }>();
         for (const row of (ledger as any[]) ?? []) {
           if (!latestIssue.has(row.tool_id)) {
             latestIssue.set(row.tool_id, {
@@ -65,6 +74,7 @@ export default function PendingReturns({
               person: row.person,
               issued_by: row.issued_by,
               ts: row.ts,
+              work_order: row.work_order || null,
             });
           }
         }
@@ -78,6 +88,7 @@ export default function PendingReturns({
             person: issue?.person ?? null,
             issued_by: issue?.issued_by ?? null,
             ts: issue?.ts ?? null,
+            work_order: issue?.work_order ?? null,
             inuse: t.inuse,
             life: t.life !== undefined && t.life !== null ? Number(t.life) : null,
             expected_life: t.expected_life !== undefined && t.expected_life !== null ? Number(t.expected_life) : null,
@@ -194,7 +205,7 @@ export default function PendingReturns({
                           type="button"
                           className="btn"
                           style={{ fontSize: 11, padding: "3px 8px" }}
-                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1, t.life, t.expected_life)}
+                          onClick={() => onAdd(t.tool_id, t.machine ?? "", t.person ?? "", 1, t.life, t.expected_life, t.work_order)}
                         >
                           + Return
                         </button>

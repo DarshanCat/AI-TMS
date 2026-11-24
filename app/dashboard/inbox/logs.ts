@@ -66,11 +66,13 @@ export const LOGS: LogSpec[] = [
     blurb: "Shop floor → store. Enter cumulative tool life on return.",
     fields: [
       { key: "date", label: "Date", type: "date", scope: "header" },
+      { key: "wo", label: "Work Order No (WO ID)", type: "text", scope: "header", placeholder: "Select or type WO ID" },
       { key: "lifereturn", label: "Tool Life at Return (ENTER)", type: "number", scope: "row", maps: "life" },
       { key: "returnedfrom", label: "Returned From", type: "select", scope: "header", options: ["Operation", "Subcon"] },
       { key: "machine", label: "Machine / Subcontractor", type: "text", scope: "header", maps: "machine" },
       { key: "dc", label: "DC No (if subcon)", type: "text", scope: "header", maps: "dc" },
       { key: "condition", label: "Tool Condition", type: "select", scope: "row", options: ["Good", "Worn", "Chip-off", "Broken"] },
+      { key: "wo", label: "WO ID", type: "text", scope: "row", placeholder: "WO ID" },
       { key: "person", label: "Person (Returned By)", type: "text", scope: "header", maps: "person" },
       { key: "receivedby", label: "Received By (Store)", type: "text", scope: "header" },
       { key: "remarks", label: "Remarks", type: "text", scope: "row" },

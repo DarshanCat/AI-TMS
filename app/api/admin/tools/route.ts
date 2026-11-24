@@ -31,6 +31,8 @@ export async function POST(req: Request) {
     const unit_price = body.unit_price !== undefined && body.unit_price !== null && body.unit_price !== ""
       ? Number(body.unit_price)
       : null;
+    const category = String(body.category || "B").trim().toUpperCase();
+    const validCategory = ["A", "B", "C"].includes(category) ? category : "B";
     const expected_life = body.expected_life !== undefined && body.expected_life !== null && body.expected_life !== ""
       ? Number(body.expected_life)
       : null;
@@ -40,6 +42,9 @@ export async function POST(req: Request) {
       : (body.life ? Number(body.life) : 0);
     const max_regrind = body.max_regrind !== undefined && body.max_regrind !== null && body.max_regrind !== ""
       ? Math.max(0, parseInt(body.max_regrind, 10))
+      : 0;
+    const regrind_count = body.regrind_count !== undefined && body.regrind_count !== null && body.regrind_count !== ""
+      ? Math.max(0, parseInt(body.regrind_count, 10))
       : 0;
     const avail = Math.max(0, Number(body.avail) || 0);
     const life = current_life > 0 ? current_life : (body.life ? Number(body.life) : null);
@@ -59,13 +64,13 @@ export async function POST(req: Request) {
     await query(`
       INSERT INTO tool_master (
         tool_id, name, type, storage_location, vendor, brand, supplier_code,
-        unit_price, expected_life, life_uom, current_life, max_regrind,
+        unit_price, expected_life, life_uom, current_life, max_regrind, category, regrind_count,
         created_at, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
     `, [
       tool_id, name, type, loc, vendor, brand, supplier_code,
-      unit_price, expected_life, life_uom, current_life, max_regrind
+      unit_price, expected_life, life_uom, current_life, max_regrind, validCategory, regrind_count
     ]);
 
     await query(`
@@ -138,6 +143,12 @@ export async function PATCH(req: Request) {
     const max_regrind = body.max_regrind !== undefined
       ? (body.max_regrind !== null && body.max_regrind !== "" ? Math.max(0, parseInt(body.max_regrind, 10)) : 0)
       : undefined;
+    const category = body.category !== undefined
+      ? (["A", "B", "C"].includes(String(body.category).trim().toUpperCase()) ? String(body.category).trim().toUpperCase() : "B")
+      : undefined;
+    const regrind_count = body.regrind_count !== undefined
+      ? (body.regrind_count !== null && body.regrind_count !== "" ? Math.max(0, parseInt(body.regrind_count, 10)) : 0)
+      : undefined;
     const avail = body.avail !== undefined ? Math.max(0, Number(body.avail)) : null;
     const inuse = body.inuse !== undefined ? Math.max(0, Number(body.inuse)) : null;
     const wregr = body.wregr !== undefined ? Math.max(0, Number(body.wregr)) : null;
@@ -164,6 +175,8 @@ export async function PATCH(req: Request) {
         life_uom = CASE WHEN $16::boolean THEN $17 ELSE life_uom END,
         current_life = CASE WHEN $18::boolean THEN $19::numeric ELSE current_life END,
         max_regrind = CASE WHEN $20::boolean THEN $21::integer ELSE max_regrind END,
+        category = CASE WHEN $22::boolean THEN $23 ELSE category END,
+        regrind_count = CASE WHEN $24::boolean THEN $25::integer ELSE regrind_count END,
         updated_at = NOW()
       WHERE tool_id = $1
     `, [
@@ -175,7 +188,9 @@ export async function PATCH(req: Request) {
       expected_life !== undefined, expected_life ?? null,
       life_uom !== undefined, life_uom ?? 'Meters',
       current_life !== undefined, current_life ?? 0,
-      max_regrind !== undefined, max_regrind ?? 0
+      max_regrind !== undefined, max_regrind ?? 0,
+      category !== undefined, category ?? 'B',
+      regrind_count !== undefined, regrind_count ?? 0
     ]);
 
     // If renamed, also update audit logs where FK isn't strict

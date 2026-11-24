@@ -44,6 +44,19 @@ function Field({ f, value, onChange }: { f: FieldSpec; value: string; onChange: 
         {f.options!.map((o) => <option key={o}>{o}</option>)}
       </select>
     );
+  if (f.key === "wo") {
+    return (
+      <input
+        list="wo-suggestions-list"
+        className="input"
+        type="text"
+        placeholder={f.placeholder ?? "Select or enter WO ID"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ fontWeight: 600 }}
+      />
+    );
+  }
   return (
     <input className={"input" + (f.type === "number" ? " num" : "")}
       type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}
@@ -60,6 +73,19 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
   const [summary, setSummary] = useState("");
   const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [returnsRefresh, setReturnsRefresh] = useState(0);
+  const [workOrderSuggestions, setWorkOrderSuggestions] = useState<string[]>([]);
+
+  // Fetch known and recent Work Orders for auto-dropdown suggestions
+  useEffect(() => {
+    fetch("/api/tools/work-orders")
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data.workOrders)) {
+          setWorkOrderSuggestions(data.workOrders);
+        }
+      })
+      .catch((err) => console.warn("Could not fetch work orders:", err));
+  }, []);
 
   // Draft persistence state
   const [draftRestoredAt, setDraftRestoredAt] = useState<string | null>(null);
@@ -201,13 +227,17 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
     person: string,
     qty: number,
     recordedLife?: number | null,
-    expectedLife?: number | null
+    expectedLife?: number | null,
+    workOrder?: string | null
   ) {
     setRows((rs) => {
       const base = rs.length === 1 && !rs[0].tool_id.trim() ? [] : rs;
       const row = initRow(active);
       row.tool_id = toolId;
       row.qty = String(qty);
+      if (workOrder) {
+        row.vals["wo"] = workOrder;
+      }
       row.recordedLife = recordedLife !== undefined && recordedLife !== null ? Number(recordedLife) : null;
       row.expectedLife = expectedLife !== undefined && expectedLife !== null ? Number(expectedLife) : null;
       return [...base, row];
@@ -216,6 +246,7 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
       ...h,
       ...(!h["machine"] ? { machine: machine } : {}),
       ...(!h["person"] ? { person: person } : {}),
+      ...(!h["wo"] && workOrder ? { wo: workOrder } : {}),
     }));
   }
 
@@ -300,7 +331,7 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
           return baseRem;
         })(),
         part_no: header["partno"] ?? r.vals["partno"] ?? "",
-        work_order: header["wo"] ?? "",
+        work_order: r.vals["wo"]?.trim() || header["wo"]?.trim() || "",
         po_no: header["po"] ?? "",
         brand: r.vals["brand"] ?? "",
         unit_price: r.vals["price"] ? Number(r.vals["price"]) : null,
@@ -498,6 +529,13 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
           )}
 
           {active.key === "return" && <PendingReturns onAdd={addReturnRow} refreshKey={returnsRefresh} />}
+
+          {/* Autocomplete Datalist for Work Order (WO ID) */}
+          <datalist id="wo-suggestions-list">
+            {workOrderSuggestions.map((wo) => (
+              <option key={wo} value={wo} />
+            ))}
+          </datalist>
 
           {headerFields.length > 0 && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12, marginBottom: 16 }}>
