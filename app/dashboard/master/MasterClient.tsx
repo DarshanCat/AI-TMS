@@ -68,6 +68,14 @@ export default function MasterClient({
   const [editMaxRegrind, setEditMaxRegrind] = useState("0");
   const [editRegrindCount, setEditRegrindCount] = useState("0");
 
+  // Regrind Inward Return Modal
+  const [receiveRegrindRow, setReceiveRegrindRow] = useState<RegrindRow | null>(null);
+  const [returnDc, setReturnDc] = useState("");
+  const [returnLife, setReturnLife] = useState("");
+  const [returnCost, setReturnCost] = useState("");
+  const [returnPerson, setReturnPerson] = useState("Tool Engineer");
+  const [returnRemarks, setReturnRemarks] = useState("");
+
   // Add Regrind Form
   const [regrindToolId, setRegrindToolId] = useState("");
   const [regrindVendor, setRegrindVendor] = useState("Sri Ram cutting tools");
@@ -436,6 +444,83 @@ export default function MasterClient({
 
       setRegrind((prev) => prev.filter((r) => r.id !== id));
       setMsg({ ok: true, text: `Regrind entry deleted.` });
+    } catch (err: any) {
+      setMsg({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openReceiveRegrindModal(row: RegrindRow) {
+    const matchedTool = tools.find((t) => t.tool_id.toLowerCase() === row.tool_id.toLowerCase());
+    const baseLife = matchedTool?.base_expected_life || matchedTool?.expected_life || 60;
+    setReceiveRegrindRow(row);
+    setReturnDc(row.dc_no ? `RET-${row.dc_no}` : "");
+    setReturnLife(String(baseLife));
+    setReturnCost("");
+    setReturnPerson("Tool Engineer");
+    setReturnRemarks("Regrind completed and returned to store");
+  }
+
+  async function handleConfirmRegrindReturn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!receiveRegrindRow) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const addedLife = returnLife ? Number(returnLife) : null;
+      const res = await fetch("/api/transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          txns: [
+            {
+              id: receiveRegrindRow.tool_id,
+              type: "RECEIPT",
+              qty: Number(receiveRegrindRow.qty) || 1,
+              tofrom: receiveRegrindRow.vendor || "",
+              dc: returnDc.trim(),
+              life: addedLife,
+              regrind_cost: returnCost ? Number(returnCost) : null,
+              person: returnPerson.trim(),
+              remark: returnRemarks.trim(),
+            }
+          ]
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || (data.results && !data.results[0]?.ok)) {
+        throw new Error(data.results?.[0]?.errors?.join(", ") || data.error || "Failed to process regrind return.");
+      }
+
+      // Update local state:
+      const toolId = receiveRegrindRow.tool_id;
+      setRegrind((prev) => prev.filter((r) => r.id !== receiveRegrindRow.id));
+      setTools((prev) =>
+        prev.map((t) => {
+          if (t.tool_id.toLowerCase() === toolId.toLowerCase()) {
+            const baseLife = Number(t.base_expected_life || t.expected_life || 60);
+            const cycleAdd = addedLife && addedLife > 0 ? addedLife : baseLife;
+            const newExpLife = (Number(t.expected_life) || 0) + cycleAdd;
+            const newRegrindCount = (Number(t.regrind_count) || 0) + 1;
+            return {
+              ...t,
+              expected_life: newExpLife,
+              base_expected_life: baseLife,
+              regrind_count: newRegrindCount,
+              avail: (t.avail || 0) + (Number(receiveRegrindRow.qty) || 1),
+              status: "Available",
+            };
+          }
+          return t;
+        })
+      );
+
+      setMsg({
+        ok: true,
+        text: `Tool ${toolId} successfully received back from regrind! Total expected life expanded (continues from current life).`
+      });
+      setReceiveRegrindRow(null);
     } catch (err: any) {
       setMsg({ ok: false, text: err.message });
     } finally {
@@ -830,8 +915,10 @@ export default function MasterClient({
                             <div style={{ width: `${pct}%`, height: "100%", background: healthColor, borderRadius: 3 }} />
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 3 }}>
-                            <span style={{ fontSize: 9, color: "#64748b" }}>
-                              Supplier Limit: {rated} {uom}
+                            <span style={{ fontSize: 9, color: (t.regrind_count || 0) > 0 ? "#7c3aed" : "#64748b", fontWeight: (t.regrind_count || 0) > 0 ? 600 : 400 }}>
+                              {(t.regrind_count || 0) > 0
+                                ? `Capacity: ${rated} ${uom} (Base ${t.base_expected_life || rated}m · Regrind #${t.regrind_count})`
+                                : `Supplier Limit: ${rated} ${uom}`}
                             </span>
                             {t.max_regrind > 0 && (
                               <span style={{ fontSize: 9, color: "#7c3aed", fontWeight: 600, background: "#f5f3ff", padding: "1px 4px", borderRadius: 3 }}>
@@ -936,7 +1023,7 @@ export default function MasterClient({
                 <th>DC No</th>
                 <th>Sent By</th>
                 <th>Remarks</th>
-                {isAdmin && <th style={{ textAlign: "center" }}>Actions</th>}
+                <th style={{ textAlign: "center" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -949,11 +1036,30 @@ export default function MasterClient({
                   <td>{r.dc_no ? <span className="chip chip-inuse">{r.dc_no}</span> : "—"}</td>
                   <td>{r.sent_by || "—"}</td>
                   <td className="muted" style={{ fontSize: 12 }}>{r.remarks || "—"}</td>
-                  {isAdmin && (
-                    <td style={{ textAlign: "center" }}>
+                  <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                    <button
+                      onClick={() => openReceiveRegrindModal(r)}
+                      disabled={busy}
+                      title="Inward / Receive tool back from regrind"
+                      style={{
+                        background: "#e0f2fe",
+                        border: "1px solid #7dd3fc",
+                        color: "#0369a1",
+                        borderRadius: 4,
+                        padding: "3px 10px",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        marginRight: 6,
+                      }}
+                    >
+                      📥 Inward
+                    </button>
+                    {isAdmin && (
                       <button
                         onClick={() => handleDeleteRegrind(r.id, r.tool_id)}
                         disabled={busy}
+                        title="Delete regrind record"
                         style={{
                           background: "#fff0f0",
                           border: "1px solid #f5c6cb",
@@ -967,13 +1073,13 @@ export default function MasterClient({
                       >
                         🗑️
                       </button>
-                    </td>
-                  )}
+                    )}
+                  </td>
                 </tr>
               ))}
               {filtRegrind.length === 0 && (
                 <tr>
-                  <td colSpan={isAdmin ? 8 : 7} style={{ textAlign: "center", padding: 30, color: "#888" }}>
+                  <td colSpan={8} style={{ textAlign: "center", padding: 30, color: "#888" }}>
                     No regrind dispatch records found.
                   </td>
                 </tr>
@@ -1544,6 +1650,169 @@ export default function MasterClient({
           </div>
         </div>
       )}
+
+      {/* MODAL: Receive / Inward Tool Back from Regrind */}
+      {receiveRegrindRow && (() => {
+        const matched = tools.find((t) => t.tool_id.toLowerCase() === receiveRegrindRow.tool_id.toLowerCase());
+        const currentCutting = matched?.current_life || 0;
+        const currentRatedCapacity = matched?.expected_life || 60;
+        const baseRatedLife = matched?.base_expected_life || 60;
+        const addedRatedLife = returnLife ? Number(returnLife) : baseRatedLife;
+        const newTotalCapacity = (Number(currentRatedCapacity) || 0) + (Number(addedRatedLife) || 0);
+        const nextRegrindCount = (matched?.regrind_count || 0) + 1;
+        const uom = matched?.life_uom || "Meters";
+
+        return (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, backdropFilter: "blur(2px)" }}>
+            <div style={{ background: "#fff", padding: 24, borderRadius: 10, width: 520, maxWidth: "94vw", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.2)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#0f172a" }}>
+                  📥 Inward Tool from Regrind
+                </h2>
+                <span style={{ fontSize: 11, background: "#dbeafe", color: "#1d4ed8", padding: "2px 8px", borderRadius: 12, fontWeight: 700 }}>
+                  Tool ID: {receiveRegrindRow.tool_id}
+                </span>
+              </div>
+
+              {/* Tool Life Expansion Card */}
+              <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 8, padding: "12px 14px", marginBottom: 16 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 6 }}>
+                  📐 Tool Life & Regrind Capacity Calculation:
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 11 }}>
+                  <div style={{ background: "#fff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                    <div style={{ color: "#64748b", fontSize: 10 }}>Current Achieved Life (Cutting)</div>
+                    <div style={{ fontWeight: 800, fontSize: 13, color: "#2563eb", marginTop: 2 }}>
+                      {currentCutting} {uom}
+                    </div>
+                    <div style={{ fontSize: 9, color: "#16a34a", marginTop: 2 }}>
+                      ✓ Preserved! Cutting continues from {currentCutting} {uom}
+                    </div>
+                  </div>
+                  <div style={{ background: "#fff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                    <div style={{ color: "#64748b", fontSize: 10 }}>Regrind Cycle</div>
+                    <div style={{ fontWeight: 800, fontSize: 13, color: "#7c3aed", marginTop: 2 }}>
+                      Cycle #{nextRegrindCount} {matched?.max_regrind ? `(Max: ${matched.max_regrind})` : ""}
+                    </div>
+                    <div style={{ fontSize: 9, color: "#64748b", marginTop: 2 }}>
+                      Single Cycle Base Life: {baseRatedLife} {uom}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 10, padding: "8px 10px", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 6, fontSize: 11 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: "#1e40af" }}>
+                    <span>Expanded Total Rated Capacity:</span>
+                    <span style={{ fontSize: 13 }}>{newTotalCapacity} {uom}</span>
+                  </div>
+                  <div style={{ color: "#3b82f6", fontSize: 10, marginTop: 2 }}>
+                    Formula: Current Limit ({currentRatedCapacity} {uom}) + Added Life ({addedRatedLife} {uom}) = {newTotalCapacity} {uom}
+                  </div>
+                </div>
+              </div>
+
+              <form onSubmit={handleConfirmRegrindReturn}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Additional Rated Life ({uom}) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={returnLife}
+                      onChange={(e) => setReturnLife(e.target.value)}
+                      placeholder={String(baseRatedLife)}
+                    />
+                    <span style={{ fontSize: 9, color: "#64748b" }}>Defaults to base single-cycle life</span>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Return DC / Invoice No
+                    </label>
+                    <input
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. RET-1602"
+                      value={returnDc}
+                      onChange={(e) => setReturnDc(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Regrind Cost (₹ Optional)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%" }}
+                      placeholder="e.g. 150"
+                      value={returnCost}
+                      onChange={(e) => setReturnCost(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                      Received By *
+                    </label>
+                    <input
+                      required
+                      className="input"
+                      style={{ width: "100%" }}
+                      value={returnPerson}
+                      onChange={(e) => setReturnPerson(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Remarks</label>
+                  <input
+                    className="input"
+                    style={{ width: "100%" }}
+                    value={returnRemarks}
+                    onChange={(e) => setReturnRemarks(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    onClick={() => setReceiveRegrindRow(null)}
+                    style={{ padding: "8px 14px", borderRadius: 6, border: "1px solid #ccc", background: "#f0f4f8", cursor: "pointer" }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    style={{
+                      padding: "8px 18px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#0284c7",
+                      color: "#fff",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      boxShadow: "0 2px 4px rgba(2,132,199,0.3)",
+                    }}
+                  >
+                    {busy ? "Processing..." : "✓ Confirm Inward & Update Capacity"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Global Datalist for Vendors */}
       <datalist id="vendors-datalist">

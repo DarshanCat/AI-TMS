@@ -181,6 +181,23 @@ export async function POST(req: Request) {
             console.error("Error auto-updating tool category on issue:", catErr);
           }
         }
+
+        // On RECEIPT (Regrind Inward from vendor): clear completed dispatch from regrind_dispatch_log
+        if (txn.type === "RECEIPT") {
+          try {
+            await query(`
+              DELETE FROM regrind_dispatch_log 
+              WHERE id IN (
+                SELECT id FROM regrind_dispatch_log 
+                WHERE tool_id = $1 
+                ORDER BY event_date ASC, id ASC 
+                LIMIT $2
+              )
+            `, [toolId, Number(txn.qty) || 1]);
+          } catch (regrErr) {
+            console.error("Error clearing regrind_dispatch_log on receipt:", regrErr);
+          }
+        }
         results.push({
           id: toolId,
           ok: true,
