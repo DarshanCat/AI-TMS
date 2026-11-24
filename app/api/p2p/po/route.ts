@@ -51,7 +51,7 @@ export async function GET(req: Request) {
           WHERE grn.po_id = po.id AND grn.status != 'CANCELLED'
         ), 0)::int AS total_received_qty
       FROM p2p_po po
-      JOIN tool_master tm ON po.tool_id = tm.tool_id
+      LEFT JOIN tool_master tm ON LOWER(TRIM(po.tool_id)) = LOWER(TRIM(tm.tool_id))
       LEFT JOIN p2p_pr pr ON po.pr_id = pr.id
     `;
 
@@ -525,6 +525,107 @@ export async function PATCH(req: Request) {
       return NextResponse.json({
         ok: true,
         message: `PO ${po.po_no} marked as PLACED with vendor. Stores team can inward upon delivery.`,
+        po: updated
+      });
+    }
+
+    // Action 3: Revise & Resubmit (Accounts changes PO based on CEO rejection reason and resends)
+    if (action === "revise_and_resubmit") {
+      const canRevise = ["accounts", "super_admin", "admin"].includes(user.role || "");
+      if (!canRevise) {
+        return NextResponse.json({
+          error: "Permission denied: Only Accounts or Admin can revise and resubmit a Purchase Order."
+        }, { status: 403 });
+      }
+
+      if (po.status !== "REJECTED_BY_CEO" && po.status !== "PENDING_CEO_APPROVAL") {
+        return NextResponse.json({
+          error: `PO ${po.po_no} has status '${po.status}' and cannot be revised.`
+        }, { status: 400 });
+      }
+
+      const rawItems = Array.isArray(body.items) && body.items.length > 0 ? body.items : null;
+      let totalQty = po.qty;
+      let totalPrice = po.total_price;
+
+      if (rawItems) {
+        totalQty = 0;
+        totalPrice = 0;
+        // Update line items
+        for (const item of rawItems) {
+          const itemQty = Number(item.qty) || 1;
+          const itemUnitPrice = Number(item.unit_price) || 0;
+          const itemTotal = Number((itemQty * itemUnitPrice).toFixed(2));
+          totalQty += itemQty;
+          totalPrice += itemTotal;
+
+          if (item.id) {
+            await query(
+              `UPDATE p2p_po_items
+               SET qty = $1, unit_price = $2, total_price = $3, 
+                   vendor_rated_life = COALESCE($4, vendor_rated_life),
+                   notes = COALESCE($5, notes),
+                   delivery_terms = COALESCE($6, delivery_terms)
+               WHERE id = $7 AND po_id = $8`,
+              [
+                itemQty,
+                itemUnitPrice,
+                itemTotal,
+                item.vendor_rated_life ? Number(item.vendor_rated_life) : null,
+                item.notes ? String(item.notes).trim() : null,
+                item.delivery_terms ? String(item.delivery_terms).trim() : null,
+                item.id,
+                id,
+              ]
+            );
+          }
+        }
+      }
+
+      const deliveryTerms = body.delivery_terms !== undefined ? String(body.delivery_terms).trim() : po.delivery_terms;
+      const expectedDelivery = body.expected_delivery || po.expected_delivery;
+      const description = body.description !== undefined ? String(body.description).trim() : po.description;
+      const revisionNote = remarks ? `Revised by Accounts: ${remarks}` : `Revised and resubmitted by ${userName}`;
+      const updatedRemarks = po.ceo_remarks ? `${po.ceo_remarks} | [${revisionNote}]` : revisionNote;
+
+      const updated = await queryOne(
+        `UPDATE p2p_po
+         SET status = 'PENDING_CEO_APPROVAL',
+             qty = $1,
+             total_price = $2,
+             delivery_terms = $3,
+             expected_delivery = $4,
+             description = $5,
+             ceo_approved_by = NULL,
+             ceo_approved_at = NULL,
+             ceo_remarks = $6,
+             updated_at = NOW()
+         WHERE id = $7
+         RETURNING *`,
+        [totalQty, totalPrice, deliveryTerms, expectedDelivery, description, updatedRemarks, id]
+      );
+
+      // Re-queue PO_SUBMITTED_FOR_APPROVAL notification event for CEO & MD
+      await queueNotificationEvent({
+        eventType: "PO_SUBMITTED_FOR_APPROVAL",
+        entityType: "PO",
+        entityId: po.po_no,
+        idempotencyKey: `PO_RESUBMITTED:${po.po_no}:${Date.now()}`,
+        payload: {
+          id: po.id,
+          po_no: po.po_no,
+          vendor_name: po.vendor_name,
+          total_price: totalPrice,
+          placed_by: userName,
+          is_revision: true,
+          previous_feedback: po.ceo_remarks,
+          revision_notes: remarks,
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `PO ${po.po_no} revised and resubmitted to CEO & MD for approval.`,
         po: updated
       });
     }

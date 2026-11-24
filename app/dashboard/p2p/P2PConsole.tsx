@@ -318,7 +318,7 @@ export default function P2PConsole({
 
   // Role Action Permissions: Admin and Super Admin have full authority across all stages
   const canRaisePR = true;
-  const canAuthorizePR = ["PLANT_HEAD", "ALL"].includes(effectiveRole) && (isDirectPlantHead || isGlobalAdmin);
+  const canAuthorizePR = ["PLANT_HEAD", "CEO", "ALL"].includes(effectiveRole) && (isDirectPlantHead || isDirectCEO || isGlobalAdmin);
   const canCreatePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
   const canApprovePO = ["CEO", "ALL"].includes(effectiveRole) && (isDirectCEO || isGlobalAdmin);
   const canPlacePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
@@ -613,6 +613,7 @@ export default function P2PConsole({
   const [poDescription, setPoDescription] = useState("");
   const [poAttachments, setPoAttachments] = useState<AttachmentItem[]>([]);
   const [isUploadingPOAttachment, setIsUploadingPOAttachment] = useState(false);
+  const [revisingPo, setRevisingPo] = useState<POItem | null>(null);
   const [poLines, setPoLines] = useState<Array<{
     lineId: string;
     pr_id: number | null;
@@ -972,8 +973,8 @@ export default function P2PConsole({
       setMsg({
         ok: true,
         text: action === "APPROVE"
-          ? "PR approved by Plant Head! Accounts team has been notified to generate PO."
-          : "PR rejected."
+          ? "PR approved! Accounts team has been notified to generate PO."
+          : "PR permanently rejected. Associated Purchase Orders have been cancelled with no resubmission permitted."
       });
       setShowPRReviewModal(false);
       setSelectedPRForReview(null);
@@ -987,6 +988,7 @@ export default function P2PConsole({
 
   // Open direct PO modal (Accounts team)
   const openNewPOModal = () => {
+    setRevisingPo(null);
     setPoPrId(null);
     setPoVendorName("");
     setPoVendorCode("");
@@ -1012,6 +1014,7 @@ export default function P2PConsole({
 
   // Open PO modal from approved PR (Accounts team)
   const startPOFromPR = (pr: PRItem) => {
+    setRevisingPo(null);
     setPoPrId(pr.id);
     setPoVendorName(pr.vendor_name || pr.default_vendor || "");
     setPoVendorCode("");
@@ -1064,6 +1067,7 @@ export default function P2PConsole({
 
   // Open PO modal to revise a rejected PO (Accounts team)
   const startRevisePO = (po: POItem) => {
+    setRevisingPo(po);
     setPoPrId(po.pr_id || null);
     setPoVendorName(po.vendor_name || "");
     setPoVendorCode("");
@@ -1169,6 +1173,41 @@ export default function P2PConsole({
     setLoading(true);
     setMsg(null);
     try {
+      if (revisingPo) {
+        const res = await fetch("/api/p2p/po", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: revisingPo.id,
+            action: "revise_and_resubmit",
+            delivery_terms: poDeliveryTerms.trim(),
+            expected_delivery: poExpectedDelivery || null,
+            description: poDescription.trim(),
+            remarks: poDescription.trim(),
+            items: poLines.map((line) => ({
+              id: line.lineId?.startsWith("line-") ? undefined : Number(line.lineId),
+              qty: Number(line.qty) || 1,
+              unit_price: Number(line.unit_price) || 0,
+              vendor_rated_life: line.vendor_rated_life,
+              notes: line.notes,
+            })),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to revise and resubmit PO");
+
+        setMsg({ ok: true, text: data.message });
+        setShowPOModal(false);
+        setRevisingPo(null);
+        setPoLines([]);
+        setPoVendorName("");
+        setPoDescription("");
+        setPoAttachments([]);
+        refreshData();
+        setActiveTab("PO");
+        return;
+      }
+
       const res = await fetch("/api/p2p/po", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2488,6 +2527,11 @@ export default function P2PConsole({
                               <strong>CEO Remarks:</strong> {po.ceo_remarks || "Rejected during executive review. Please review pricing/terms and revise."}
                             </div>
                           )}
+                          {po.status === "CANCELLED" && (
+                            <div style={{ fontSize: 11, color: "#991b1b", marginTop: 4, background: "#fef2f2", padding: "4px 8px", borderRadius: 4, border: "1px solid #fecaca" }}>
+                              <strong>🚫 Cancelled:</strong> {po.ceo_remarks || "Associated PR was permanently rejected by CEO. No resubmission permitted."}
+                            </div>
+                          )}
                           {po.ceo_approved_by && (
                             <div style={{ fontSize: 10, color: "var(--ink-soft)", marginTop: 2 }}>
                               CEO Auth: {po.ceo_approved_by}
@@ -3257,6 +3301,9 @@ export default function P2PConsole({
               }}
             >
               <strong>Supplier Rule &amp; Approval Flow:</strong> A single PR is raised for <strong>one Supplier / Vendor</strong> (e.g. CERATIZET, Widia, Aayudh). For that vendor, you can add <strong>multiple tool lines</strong> from their quotation. If you need tools from different vendors, raise separate PRs per vendor. Requisitions route to <strong>Plant Head</strong> for authorization, then <strong>Accounts</strong> converts them to a PO.
+              <div style={{ marginTop: 6, fontWeight: 700, color: "#1e40af" }}>
+                💡 Important: Saving as Draft stores progress in your current browser. You must click &ldquo;🚀 Submit to Plant Head for Approval&rdquo; at the bottom for the requisition to be visible to Plant Head, Accounts &amp; CEO.
+              </div>
             </div>
 
             <form onSubmit={handleRaisePR}>
@@ -3870,19 +3917,42 @@ export default function P2PConsole({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <div>
                 <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#61407e" }}>
-                  🏷️ Accounts: Generate Purchase Order (PO)
+                  {revisingPo ? `🔄 Revise Rejected Purchase Order (${revisingPo.po_no})` : "🏷️ Accounts: Generate Purchase Order (PO)"}
                 </h2>
                 <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
-                  Create single or multi-line POs with attached vendor quotations for CEO &amp; MD authorization.
+                  {revisingPo ? "Update pricing, quantities, or terms according to CEO feedback and re-submit for approval." : "Create single or multi-line POs with attached vendor quotations for CEO & MD authorization."}
                 </div>
               </div>
               <button
-                onClick={() => setShowPOModal(false)}
+                onClick={() => {
+                  setShowPOModal(false);
+                  setRevisingPo(null);
+                }}
                 style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
               >
                 ✕
               </button>
             </div>
+
+            {revisingPo && (
+              <div
+                style={{
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: 6,
+                  padding: "10px 14px",
+                  fontSize: 12,
+                  color: "#991b1b",
+                  marginBottom: 16,
+                  lineHeight: 1.45,
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                  ⚠️ CEO &amp; MD Rejection Feedback:
+                </div>
+                <div>{revisingPo.ceo_remarks || "Please review pricing or terms and revise accordingly."}</div>
+              </div>
+            )}
 
             <div
               style={{
@@ -3895,7 +3965,7 @@ export default function P2PConsole({
                 marginBottom: 16,
               }}
             >
-              <strong>Approval Chain:</strong> Once created by Accounts, this PO routes directly to the <strong>CEO &amp; MD</strong> for final financial authorization before the order can be placed with the vendor.
+              <strong>Approval Chain:</strong> Once {revisingPo ? "revised" : "created"} by Accounts, this PO routes directly to the <strong>CEO &amp; MD</strong> for final financial authorization before the order can be placed with the vendor.
             </div>
 
             <form onSubmit={handlePlacePO}>
@@ -4272,7 +4342,7 @@ export default function P2PConsole({
                   type="submit"
                   disabled={loading}
                   style={{
-                    background: "#61407e",
+                    background: revisingPo ? "#b45309" : "#61407e",
                     color: "#fff",
                     border: "none",
                     borderRadius: 6,
@@ -4283,7 +4353,7 @@ export default function P2PConsole({
                     boxShadow: "0 2px 4px rgba(97,64,126,0.3)",
                   }}
                 >
-                  {loading ? "Creating PO..." : "📦 Submit PO for CEO & MD Approval"}
+                  {loading ? "Processing..." : revisingPo ? `🚀 Resubmit Revised ${revisingPo.po_no} to CEO & MD` : "📦 Submit PO for CEO & MD Approval"}
                 </button>
               </div>
             </form>
@@ -4564,6 +4634,9 @@ export default function P2PConsole({
                   onChange={(e) => setPlantHeadRemarks(e.target.value)}
                   style={{ width: "100%", padding: 8, fontSize: 12 }}
                 />
+                <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 4 }}>
+                  ⚠️ Note: Rejecting a PR permanently cancels the entire requisition and all associated Purchase Orders. No resubmission will be permitted.
+                </div>
               </div>
 
               {/* Action Buttons */}
@@ -4597,7 +4670,7 @@ export default function P2PConsole({
                     cursor: loading ? "not-allowed" : "pointer",
                   }}
                 >
-                  ✕ Reject PR
+                  ✕ Reject PR &amp; Cancel PO
                 </button>
                 <button
                   type="button"

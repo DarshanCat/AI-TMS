@@ -45,8 +45,8 @@ export async function GET(req: Request) {
         COALESCE(ti.avail, 0)::int AS current_avail,
         COALESCE(ti.inuse, 0)::int AS current_inuse
       FROM p2p_pr pr
-      JOIN tool_master tm ON pr.tool_id = tm.tool_id
-      LEFT JOIN tool_inventory ti ON pr.tool_id = ti.tool_id
+      LEFT JOIN tool_master tm ON LOWER(TRIM(pr.tool_id)) = LOWER(TRIM(tm.tool_id))
+      LEFT JOIN tool_inventory ti ON LOWER(TRIM(pr.tool_id)) = LOWER(TRIM(ti.tool_id))
     `;
 
     const params: any[] = [];
@@ -374,18 +374,18 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
 
-    // Check authority: Plant Head, Admin, or Super Admin only
-    const canApprove = ["plant_head", "super_admin", "admin"].includes(user.role || "");
+    // Check authority: Plant Head, CEO / MD, Admin, or Super Admin
+    const canApprove = ["plant_head", "super_admin", "admin", "ceo", "md"].includes(user.role || "");
     if (!canApprove) {
       return NextResponse.json({
-        error: "Permission denied: Only the Plant Head, Admin, or Super Admin can approve or reject Purchase Requisitions.",
+        error: "Permission denied: Only Plant Head, CEO / MD, or Admin can authorize or reject Purchase Requisitions.",
       }, { status: 403 });
     }
 
     const body = await req.json();
     const id = Number(body.id);
     const action = String(body.action || "").toUpperCase(); // 'APPROVE' | 'REJECT'
-    const remarks = String(body.remarks || "").trim();
+    const remarks = String(body.remarks || body.approval_remarks || "").trim();
 
     if (!id || !["APPROVE", "REJECT"].includes(action)) {
       return NextResponse.json({ error: "Invalid PR ID or action." }, { status: 400 });
@@ -404,6 +404,19 @@ export async function PATCH(req: Request) {
 
     if (!updated) {
       return NextResponse.json({ error: "PR record not found." }, { status: 404 });
+    }
+
+    // When a PR is rejected by CEO or Plant Head, any associated PO is immediately and permanently cancelled/rejected
+    if (nextStatus === "REJECTED") {
+      const cancelRemark = `Associated PR ${updated.pr_no} was permanently rejected by ${approvedBy}: ${remarks || "No reason given"}. Entire requisition cancelled.`;
+      await query(
+        `UPDATE p2p_po 
+         SET status = 'CANCELLED', 
+             ceo_remarks = COALESCE(ceo_remarks || ' | ', '') || $1,
+             updated_at = NOW()
+         WHERE pr_id = $2 AND status != 'CANCELLED'`,
+        [cancelRemark, id]
+      );
     }
 
     // Queue notification event for PR approval or rejection
