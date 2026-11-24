@@ -64,7 +64,10 @@ export async function GET(req: Request) {
       const prIds = prs.map((p: any) => p.id);
       const items = await query(
         `SELECT pri.id, pri.pr_id, pri.tool_id, pri.tool_name, pri.qty, pri.unit_price, pri.total_price, pri.notes,
-                tm.type AS tool_type, tm.brand AS tool_brand, COALESCE(ti.avail, 0)::int AS current_avail
+                pri.is_new_tool, pri.category, pri.tool_type AS custom_tool_type, pri.brand AS custom_brand,
+                COALESCE(pri.tool_type, tm.type) AS tool_type, 
+                COALESCE(pri.brand, tm.brand) AS tool_brand, 
+                COALESCE(ti.avail, 0)::int AS current_avail
          FROM p2p_pr_items pri
          LEFT JOIN tool_master tm ON pri.tool_id = tm.tool_id
          LEFT JOIN tool_inventory ti ON pri.tool_id = ti.tool_id
@@ -142,6 +145,10 @@ export async function POST(req: Request) {
       unit_price: number;
       total_price: number;
       notes: string;
+      is_new_tool: boolean;
+      category: string;
+      tool_type: string;
+      brand: string;
     }> = [];
 
     let overallTotal = 0;
@@ -149,27 +156,79 @@ export async function POST(req: Request) {
 
     for (let i = 0; i < rawItems.length; i++) {
       const it = rawItems[i];
-      const lineToolId = String(it.tool_id || "").trim();
+      let lineToolId = String(it.tool_id || "").trim();
+      let lineToolName = String(it.tool_name || "").trim();
+      const isNewTool = Boolean(it.is_new_tool);
       const lineQty = Number(it.qty);
       const lineUnitPrice = Number(it.unit_price || 0);
       const lineNotes = String(it.notes || "").trim();
+      const lineType = String(it.tool_type || it.type || "Solid Carbide").trim();
+      const lineBrand = String(it.brand || vendorName || "").trim();
+      const lineCategory = ["A", "B", "C"].includes(it.category) ? it.category : "B";
+      const lineExpectedLife = it.expected_life ? Number(it.expected_life) : 60;
+      const lineMaxRegrind = it.max_regrind !== undefined && it.max_regrind !== null ? Number(it.max_regrind) : 2;
 
       if (!lineToolId) {
-        return NextResponse.json({ error: `Line ${i + 1}: Tool ID is required.` }, { status: 400 });
+        if (isNewTool && lineToolName) {
+          const cleanSlug = lineToolName.toUpperCase().replace(/[^A-Z0-9]/g, "-").slice(0, 10);
+          lineToolId = `TOOL-${cleanSlug}-${Date.now().toString().slice(-4)}`;
+        } else {
+          return NextResponse.json({ error: `Line ${i + 1}: Tool ID is required.` }, { status: 400 });
+        }
       }
       if (!Number.isInteger(lineQty) || lineQty <= 0) {
         return NextResponse.json({ error: `Line ${i + 1}: Quantity must be a positive whole number >= 1.` }, { status: 400 });
       }
 
-      const masterTool = await queryOne<{ tool_id: string; name: string }>(
-        "SELECT tool_id, name FROM tool_master WHERE tool_id = $1",
+      let masterTool = await queryOne<{ tool_id: string; name: string }>(
+        "SELECT tool_id, name FROM tool_master WHERE LOWER(tool_id) = LOWER($1)",
         [lineToolId]
       );
+
       if (!masterTool) {
-        return NextResponse.json(
-          { error: `Line ${i + 1}: Tool "${lineToolId}" does not exist in Tool Master.` },
-          { status: 400 }
+        // Automatically register new / non-master tool in tool_master so it becomes a valid catalog record
+        const finalName = lineToolName || lineToolId;
+        await query(
+          `INSERT INTO tool_master (
+            tool_id, name, type, brand, vendor, unit_price, category,
+            expected_life, max_regrind, storage_location, regrind_count, current_life
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, 'VSPL store', 0, 0
+          ) ON CONFLICT (tool_id) DO UPDATE SET
+            name = EXCLUDED.name,
+            unit_price = COALESCE(EXCLUDED.unit_price, tool_master.unit_price),
+            category = COALESCE(EXCLUDED.category, tool_master.category)`,
+          [
+            lineToolId,
+            finalName,
+            lineType,
+            lineBrand,
+            vendorName || lineBrand,
+            lineUnitPrice > 0 ? lineUnitPrice : null,
+            lineCategory,
+            lineExpectedLife,
+            lineMaxRegrind,
+          ]
         );
+
+        await query(
+          `INSERT INTO tool_inventory (tool_id, avail, inuse, regrind, scrapped)
+           VALUES ($1, 0, 0, 0, 0)
+           ON CONFLICT (tool_id) DO NOTHING`,
+          [lineToolId]
+        );
+
+        masterTool = {
+          tool_id: lineToolId,
+          name: finalName,
+        };
+      } else {
+        if (lineUnitPrice > 0) {
+          await query(
+            "UPDATE tool_master SET unit_price = COALESCE(unit_price, $1) WHERE tool_id = $2",
+            [lineUnitPrice, masterTool.tool_id]
+          );
+        }
       }
 
       const lineTotal = Number((lineQty * lineUnitPrice).toFixed(2));
@@ -177,12 +236,16 @@ export async function POST(req: Request) {
       totalQty += lineQty;
 
       processedItems.push({
-        tool_id: lineToolId,
-        tool_name: masterTool.name,
+        tool_id: masterTool.tool_id,
+        tool_name: lineToolName || masterTool.name,
         qty: lineQty,
         unit_price: lineUnitPrice,
         total_price: lineTotal,
         notes: lineNotes,
+        is_new_tool: isNewTool,
+        category: lineCategory,
+        tool_type: lineType,
+        brand: lineBrand,
       });
     }
 
@@ -228,8 +291,9 @@ export async function POST(req: Request) {
     for (const item of processedItems) {
       await query(
         `INSERT INTO p2p_pr_items (
-          pr_id, tool_id, tool_name, qty, unit_price, total_price, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          pr_id, tool_id, tool_name, qty, unit_price, total_price, notes,
+          is_new_tool, category, tool_type, brand
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           prId,
           item.tool_id,
@@ -238,6 +302,10 @@ export async function POST(req: Request) {
           item.unit_price,
           item.total_price,
           item.notes,
+          item.is_new_tool,
+          item.category,
+          item.tool_type,
+          item.brand,
         ]
       );
     }

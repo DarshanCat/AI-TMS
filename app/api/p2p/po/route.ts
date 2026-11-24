@@ -70,8 +70,12 @@ export async function GET(req: Request) {
       const poIds = pos.map((p: any) => p.id);
       const items = await query(
         `SELECT poi.id, poi.po_id, poi.pr_id, poi.tool_id, poi.tool_name, poi.qty, poi.unit_price, poi.total_price, poi.vendor_rated_life, poi.life_uom, poi.notes,
-                tm.type AS tool_type, tm.brand AS tool_brand
+                poi.is_new_tool, poi.category, poi.tool_type, poi.brand,
+                pr.pr_no,
+                COALESCE(poi.tool_type, tm.type) AS tool_type_display,
+                COALESCE(poi.brand, tm.brand) AS tool_brand_display
          FROM p2p_po_items poi
+         LEFT JOIN p2p_pr pr ON poi.pr_id = pr.id
          LEFT JOIN tool_master tm ON poi.tool_id = tm.tool_id
          WHERE poi.po_id = ANY($1::int[])
          ORDER BY poi.id ASC`,
@@ -163,6 +167,10 @@ export async function POST(req: Request) {
       vendor_rated_life: number;
       life_uom: string;
       notes: string;
+      is_new_tool?: boolean;
+      category?: string;
+      tool_type?: string;
+      brand?: string;
     }> = [];
 
     let overallTotal = 0;
@@ -207,15 +215,50 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: `Line ${i + 1}: Quantity must be a positive whole number >= 1.` }, { status: 400 });
       }
 
-      const masterTool = await queryOne<{ tool_id: string; name: string }>(
-        "SELECT tool_id, name FROM tool_master WHERE tool_id = $1",
+      let masterTool = await queryOne<{ tool_id: string; name: string }>(
+        "SELECT tool_id, name FROM tool_master WHERE LOWER(tool_id) = LOWER($1)",
         [lineToolId]
       );
       if (!masterTool) {
-        return NextResponse.json(
-          { error: `Line ${i + 1}: Tool "${lineToolId}" does not exist in Tool Master.` },
-          { status: 400 }
+        // Register in tool_master if not already present
+        const finalName = String(it.tool_name || lineToolId).trim();
+        const lineType = String(it.tool_type || "Solid Carbide").trim();
+        const lineBrand = String(it.brand || vendorName || "").trim();
+        const lineCategory = ["A", "B", "C"].includes(it.category) ? it.category : "B";
+
+        await query(
+          `INSERT INTO tool_master (
+            tool_id, name, type, brand, vendor, unit_price, category,
+            expected_life, max_regrind, storage_location, regrind_count, current_life
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, 'VSPL store', 0, 0
+          ) ON CONFLICT (tool_id) DO UPDATE SET
+            name = EXCLUDED.name,
+            unit_price = COALESCE(EXCLUDED.unit_price, tool_master.unit_price)`,
+          [
+            lineToolId,
+            finalName,
+            lineType,
+            lineBrand,
+            vendorName || lineBrand,
+            lineUnitPrice > 0 ? lineUnitPrice : null,
+            lineCategory,
+            lineRatedLife > 0 ? lineRatedLife : 60,
+            2,
+          ]
         );
+
+        await query(
+          `INSERT INTO tool_inventory (tool_id, avail, inuse, regrind, scrapped)
+           VALUES ($1, 0, 0, 0, 0)
+           ON CONFLICT (tool_id) DO NOTHING`,
+          [lineToolId]
+        );
+
+        masterTool = {
+          tool_id: lineToolId,
+          name: finalName,
+        };
       }
 
       const lineTotal = Number((lineQty * lineUnitPrice).toFixed(2));
@@ -226,13 +269,17 @@ export async function POST(req: Request) {
         pr_id: linePrId,
         pr_no: linePrNo,
         tool_id: lineToolId,
-        tool_name: masterTool.name,
+        tool_name: String(it.tool_name || masterTool.name).trim(),
         qty: lineQty,
         unit_price: lineUnitPrice,
         total_price: lineTotal,
         vendor_rated_life: lineRatedLife,
         life_uom: lineLifeUom,
         notes: lineNotes,
+        is_new_tool: Boolean(it.is_new_tool),
+        category: it.category || "B",
+        tool_type: it.tool_type || "",
+        brand: it.brand || "",
       });
     }
 
@@ -283,8 +330,9 @@ export async function POST(req: Request) {
     for (const item of processedItems) {
       await query(
         `INSERT INTO p2p_po_items (
-          po_id, pr_id, tool_id, tool_name, qty, unit_price, total_price, vendor_rated_life, life_uom, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          po_id, pr_id, tool_id, tool_name, qty, unit_price, total_price, vendor_rated_life, life_uom, notes,
+          is_new_tool, category, tool_type, brand
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           poId,
           item.pr_id,
@@ -296,6 +344,10 @@ export async function POST(req: Request) {
           item.vendor_rated_life,
           item.life_uom,
           item.notes,
+          (item as any).is_new_tool || false,
+          (item as any).category || "B",
+          (item as any).tool_type || "",
+          (item as any).brand || "",
         ]
       );
     }

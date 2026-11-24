@@ -24,6 +24,7 @@ export async function GET(req: Request) {
         tm.storage_location,
         tm.expected_life,
         tm.life_uom,
+        tm.category,
         COALESCE(ti.avail, 0)::int AS current_avail,
         COALESCE(ti.inuse, 0)::int AS current_inuse
       FROM tool_master tm

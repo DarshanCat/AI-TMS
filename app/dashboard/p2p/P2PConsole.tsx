@@ -14,6 +14,7 @@ interface ToolMasterItem {
   storage_location?: string;
   expected_life: number;
   life_uom: string;
+  category?: string;
   current_avail: number;
   current_inuse: number;
 }
@@ -42,6 +43,10 @@ interface POLineItem {
   vendor_rated_life: number;
   life_uom: string;
   notes?: string;
+  is_new_tool?: boolean;
+  category?: string;
+  tool_type?: string;
+  brand?: string;
 }
 
 export interface PRLineItem {
@@ -53,8 +58,11 @@ export interface PRLineItem {
   unit_price: number;
   total_price?: number;
   notes?: string;
+  is_new_tool?: boolean;
+  category?: string;
   tool_type?: string;
   tool_brand?: string;
+  brand?: string;
   current_avail?: number;
 }
 
@@ -392,6 +400,12 @@ export default function P2PConsole({
     qty: number;
     unit_price: number;
     notes: string;
+    is_new_tool?: boolean;
+    tool_type?: string;
+    brand?: string;
+    category?: string;
+    expected_life?: number;
+    max_regrind?: number;
   }>>([
     {
       lineId: "prline-1",
@@ -400,6 +414,12 @@ export default function P2PConsole({
       qty: 1,
       unit_price: 0,
       notes: "",
+      is_new_tool: false,
+      tool_type: "Solid Carbide",
+      brand: "",
+      category: "B",
+      expected_life: 60,
+      max_regrind: 2,
     }
   ]);
 
@@ -604,6 +624,10 @@ export default function P2PConsole({
     vendor_rated_life: number;
     life_uom: string;
     notes: string;
+    is_new_tool?: boolean;
+    category?: string;
+    tool_type?: string;
+    brand?: string;
   }>>([]);
 
   // Legacy single-line PO fallbacks
@@ -765,7 +789,7 @@ export default function P2PConsole({
   }, [toolQuery]);
 
   // PR Line Management Helpers
-  const addPRLine = () => {
+  const addPRLine = (isNew: boolean = false) => {
     setPrLines((prev) => [
       ...prev,
       {
@@ -775,6 +799,12 @@ export default function P2PConsole({
         qty: 1,
         unit_price: 0,
         notes: "",
+        is_new_tool: isNew,
+        tool_type: "Solid Carbide",
+        brand: prVendorName || "",
+        category: "B",
+        expected_life: 60,
+        max_regrind: 2,
       }
     ]);
   };
@@ -809,6 +839,12 @@ export default function P2PConsole({
         qty: 1,
         unit_price: 0,
         notes: "",
+        is_new_tool: false,
+        tool_type: "Solid Carbide",
+        brand: "",
+        category: "B",
+        expected_life: 60,
+        max_regrind: 2,
       }
     ]);
     setSelectedTool(null);
@@ -832,7 +868,11 @@ export default function P2PConsole({
     for (let i = 0; i < prLines.length; i++) {
       const line = prLines[i];
       if (!line.tool_id.trim()) {
-        setMsg({ ok: false, text: `Line #${i + 1}: Please select a Tool ID from Tool Master.` });
+        setMsg({ ok: false, text: `Line #${i + 1}: Please enter or select a Tool ID.` });
+        return;
+      }
+      if (line.is_new_tool && !line.tool_name.trim()) {
+        setMsg({ ok: false, text: `Line #${i + 1}: Please enter the Tool Name / Specification for the new tool.` });
         return;
       }
       if (!line.qty || line.qty <= 0) {
@@ -863,6 +903,12 @@ export default function P2PConsole({
           items: prLines.map((line) => ({
             tool_id: line.tool_id.trim(),
             tool_name: line.tool_name.trim(),
+            is_new_tool: Boolean(line.is_new_tool),
+            tool_type: line.tool_type?.trim() || "Solid Carbide",
+            brand: line.brand?.trim() || vendor,
+            category: line.category || "B",
+            expected_life: line.expected_life ? Number(line.expected_life) : 60,
+            max_regrind: line.max_regrind !== undefined && line.max_regrind !== null ? Number(line.max_regrind) : 2,
             qty: Number(line.qty) || 1,
             unit_price: Number(line.unit_price) || 0,
             notes: line.notes.trim(),
@@ -991,6 +1037,10 @@ export default function P2PConsole({
           vendor_rated_life: 60,
           life_uom: "Meters",
           notes: it.notes || pr.reason || "",
+          is_new_tool: it.is_new_tool,
+          category: it.category || "B",
+          tool_type: it.tool_type,
+          brand: it.brand || it.tool_brand,
         }))
       );
     } else {
@@ -1133,11 +1183,16 @@ export default function P2PConsole({
           items: poLines.map((line) => ({
             pr_id: line.pr_id,
             tool_id: line.tool_id.trim(),
+            tool_name: line.tool_name?.trim() || line.tool_id.trim(),
             qty: line.qty,
             unit_price: line.unit_price,
             vendor_rated_life: line.vendor_rated_life,
             life_uom: line.life_uom,
             notes: line.notes,
+            is_new_tool: Boolean(line.is_new_tool),
+            category: line.category || "B",
+            tool_type: line.tool_type || "",
+            brand: line.brand || "",
           })),
         }),
       });
@@ -2076,8 +2131,14 @@ export default function P2PConsole({
                               </div>
                               <div style={{ fontSize: 11, color: "#334155", lineHeight: 1.35 }}>
                                 {pr.items.slice(0, 3).map((it, idx) => (
-                                  <div key={idx}>
-                                    • <strong style={{ color: "#1e4e5c" }}>{it.tool_id}</strong> ({it.qty} pcs @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
+                                  <div key={idx} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                    • <strong style={{ color: "#1e4e5c" }}>{it.tool_id}</strong>
+                                    {it.is_new_tool && (
+                                      <span style={{ background: "#dbeafe", color: "#1e40af", padding: "0 4px", borderRadius: 3, fontSize: 9, fontWeight: 700 }}>
+                                        New
+                                      </span>
+                                    )}
+                                    ({it.qty} pcs @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
                                   </div>
                                 ))}
                                 {pr.items.length > 3 && (
@@ -2087,7 +2148,14 @@ export default function P2PConsole({
                             </div>
                           ) : (
                             <div>
-                              <div style={{ fontWeight: 600 }}>{pr.tool_name || pr.tool_id}</div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span style={{ fontWeight: 600 }}>{pr.tool_name || pr.tool_id}</span>
+                                {pr.items?.[0]?.is_new_tool && (
+                                  <span style={{ background: "#dbeafe", color: "#1e40af", padding: "1px 5px", borderRadius: 3, fontSize: 9, fontWeight: 700 }}>
+                                    ✨ New Tool
+                                  </span>
+                                )}
+                              </div>
                               <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
                                 <strong style={{ color: "#1e4e5c" }}>{pr.tool_id}</strong> {pr.tool_type ? `· ${pr.tool_type}` : ""}
                                 {pr.current_avail !== undefined ? ` · Store Avail: ${pr.current_avail}` : ""}
@@ -3287,26 +3355,52 @@ export default function P2PConsole({
 
               {/* SECTION 2: Tool Line Items for this Supplier */}
               <div style={{ marginBottom: 16 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
                   <label style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", margin: 0 }}>
                     📦 Tool Line Items for this Supplier ({prLines.length})
                   </label>
-                  <button
-                    type="button"
-                    onClick={addPRLine}
-                    style={{
-                      background: "#e0f2fe",
-                      color: "#0369a1",
-                      border: "1px solid #bae6fd",
-                      borderRadius: 4,
-                      padding: "5px 12px",
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: "pointer",
-                    }}
-                  >
-                    + Add Another Tool for this Supplier
-                  </button>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => addPRLine(false)}
+                      style={{
+                        background: "#f0fdf4",
+                        color: "#166534",
+                        border: "1px solid #bbf7d0",
+                        borderRadius: 4,
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                      title="Add a tool that already exists in TMS Tool Master"
+                    >
+                      📦 + Add Master Tool
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addPRLine(true)}
+                      style={{
+                        background: "#eff6ff",
+                        color: "#1d4ed8",
+                        border: "1px solid #bfdbfe",
+                        borderRadius: 4,
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                      title="Add a brand-new tool not yet in Tool Master"
+                    >
+                      ✨ + Add New Tool (Not in Master)
+                    </button>
+                  </div>
                 </div>
 
                 <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
@@ -3314,10 +3408,10 @@ export default function P2PConsole({
                     <thead>
                       <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
                         <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
-                        <th style={{ padding: "8px 10px", width: "38%" }}>Master Tool ID &amp; Specs *</th>
-                        <th style={{ padding: "8px 10px", width: "14%" }}>Req Qty *</th>
-                        <th style={{ padding: "8px 10px", width: "18%" }}>Pricing / Unit (₹) *</th>
-                        <th style={{ padding: "8px 10px", width: "18%", textAlign: "right" }}>Subtotal (₹)</th>
+                        <th style={{ padding: "8px 10px", width: "44%" }}>Tool Identification &amp; Technical Specs *</th>
+                        <th style={{ padding: "8px 10px", width: "12%" }}>Req Qty *</th>
+                        <th style={{ padding: "8px 10px", width: "16%" }}>Pricing / Unit (₹) *</th>
+                        <th style={{ padding: "8px 10px", width: "16%", textAlign: "right" }}>Subtotal (₹)</th>
                         <th style={{ padding: "8px 10px", width: "8%", textAlign: "center" }}></th>
                       </tr>
                     </thead>
@@ -3328,52 +3422,176 @@ export default function P2PConsole({
                           (m) => m.tool_id.toLowerCase() === line.tool_id.toLowerCase()
                         );
                         return (
-                          <tr key={line.lineId} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
-                            <td style={{ padding: "8px 10px", color: "var(--ink-soft)", fontWeight: 700 }}>
+                          <tr key={line.lineId} style={{ borderBottom: "1px solid #f1f5f9", background: line.is_new_tool ? "#f0fdfa" : idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                            <td style={{ padding: "8px 10px", color: "var(--ink-soft)", fontWeight: 700, verticalAlign: "top" }}>
                               {idx + 1}
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
-                              <input
-                                list={`pr-tool-datalist-${idx}`}
-                                className="input"
-                                placeholder="Type or select Tool ID (e.g. DRILL-001)"
-                                value={line.tool_id}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  const matched = masterToolOptions.find(
-                                    (m) => m.tool_id.toLowerCase() === val.toLowerCase()
-                                  );
-                                  updatePRLine(idx, "tool_id", val);
-                                  if (matched) {
-                                    updatePRLine(idx, "tool_name", matched.name);
-                                    if (!line.unit_price && matched.default_price) {
-                                      updatePRLine(idx, "unit_price", matched.default_price);
-                                    }
-                                    if (!prVendorName && matched.default_vendor) {
-                                      setPrVendorName(matched.default_vendor);
-                                    }
-                                  }
-                                }}
-                                style={{ padding: "6px 8px", fontSize: 12, fontWeight: 600 }}
-                                required
-                              />
-                              <datalist id={`pr-tool-datalist-${idx}`}>
-                                {masterToolOptions.map((t) => (
-                                  <option key={t.tool_id} value={t.tool_id}>
-                                    {t.name} ({t.type}) {t.default_price ? `· ₹${t.default_price}` : ""} {t.default_vendor ? `· ${t.default_vendor}` : ""}
-                                  </option>
-                                ))}
-                              </datalist>
+                            <td style={{ padding: "8px 10px", verticalAlign: "top" }}>
+                              {line.is_new_tool ? (
+                                <div>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                    <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
+                                      ✨ NEW TOOL (Will be registered in Master)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updatePRLine(idx, "is_new_tool", false)}
+                                      style={{ background: "none", border: "none", color: "#64748b", textDecoration: "underline", fontSize: 10, cursor: "pointer", padding: 0 }}
+                                    >
+                                      Switch to Master Tool
+                                    </button>
+                                  </div>
 
-                              {matchedTool && (
-                                <div style={{ fontSize: 11, color: "#475569", marginTop: 3 }}>
-                                  <span style={{ color: "#1e4e5c", fontWeight: 600 }}>{matchedTool.name}</span> ·
-                                  <span style={{ color: "#166534", marginLeft: 4 }}>Store Avail: {matchedTool.current_avail}</span> ·
-                                  <span style={{ color: "var(--ink-soft)", marginLeft: 4 }}>Bin: {matchedTool.storage_location || "Store"}</span>
+                                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr", gap: 6, marginBottom: 6 }}>
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      placeholder="New Tool ID (e.g. DRL-CARB-12)"
+                                      value={line.tool_id}
+                                      onChange={(e) => updatePRLine(idx, "tool_id", e.target.value)}
+                                      style={{ padding: "5px 8px", fontSize: 12, fontWeight: 700 }}
+                                      required
+                                    />
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      placeholder="Tool Name & Tech Specs (e.g. Solid Carbide End Mill 12mm)"
+                                      value={line.tool_name}
+                                      onChange={(e) => updatePRLine(idx, "tool_name", e.target.value)}
+                                      style={{ padding: "5px 8px", fontSize: 12 }}
+                                      required
+                                    />
+                                  </div>
+
+                                  <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr", gap: 6 }}>
+                                    <select
+                                      className="input"
+                                      value={line.tool_type || "Solid Carbide"}
+                                      onChange={(e) => updatePRLine(idx, "tool_type", e.target.value)}
+                                      style={{ padding: "4px 6px", fontSize: 11 }}
+                                    >
+                                      <option value="Solid Carbide">Solid Carbide</option>
+                                      <option value="Insert">Insert</option>
+                                      <option value="Holder">Holder</option>
+                                      <option value="Drill">Drill</option>
+                                      <option value="End Mill">End Mill</option>
+                                      <option value="Reamer">Reamer</option>
+                                      <option value="Tap">Tap</option>
+                                      <option value="Boring Bar">Boring Bar</option>
+                                      <option value="Other">Other</option>
+                                    </select>
+
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      placeholder="Brand / Make (e.g. Kennametal)"
+                                      value={line.brand || ""}
+                                      onChange={(e) => updatePRLine(idx, "brand", e.target.value)}
+                                      style={{ padding: "4px 6px", fontSize: 11 }}
+                                    />
+
+                                    <select
+                                      className="input"
+                                      value={line.category || "B"}
+                                      onChange={(e) => updatePRLine(idx, "category", e.target.value)}
+                                      style={{ padding: "4px 6px", fontSize: 11, fontWeight: 600 }}
+                                    >
+                                      <option value="A">🔴 Cat A (High)</option>
+                                      <option value="B">🟡 Cat B (Med)</option>
+                                      <option value="C">🔵 Cat C (Rare)</option>
+                                    </select>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                                    <span style={{ background: "#f1f5f9", color: "#475569", border: "1px solid #e2e8f0", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                                      📦 MASTER CATALOG TOOL
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        updatePRLine(idx, "is_new_tool", true);
+                                        if (!line.tool_name && line.tool_id) updatePRLine(idx, "tool_name", line.tool_id);
+                                      }}
+                                      style={{ background: "none", border: "none", color: "#2563eb", textDecoration: "underline", fontSize: 10, cursor: "pointer", padding: 0 }}
+                                    >
+                                      Not in master? Switch to New Tool
+                                    </button>
+                                  </div>
+
+                                  <input
+                                    list={`pr-tool-datalist-${idx}`}
+                                    className="input"
+                                    placeholder="Type or select Tool ID (e.g. DRILL-001)"
+                                    value={line.tool_id}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const matched = masterToolOptions.find(
+                                        (m) => m.tool_id.toLowerCase() === val.toLowerCase()
+                                      );
+                                      updatePRLine(idx, "tool_id", val);
+                                      if (matched) {
+                                        updatePRLine(idx, "tool_name", matched.name);
+                                        if (matched.category) updatePRLine(idx, "category", matched.category);
+                                        if (matched.type) updatePRLine(idx, "tool_type", matched.type);
+                                        if (matched.brand) updatePRLine(idx, "brand", matched.brand);
+                                        if (!line.unit_price && matched.default_price) {
+                                          updatePRLine(idx, "unit_price", matched.default_price);
+                                        }
+                                        if (!prVendorName && matched.default_vendor) {
+                                          setPrVendorName(matched.default_vendor);
+                                        }
+                                      }
+                                    }}
+                                    style={{ padding: "6px 8px", fontSize: 12, fontWeight: 600 }}
+                                    required
+                                  />
+                                  <datalist id={`pr-tool-datalist-${idx}`}>
+                                    {masterToolOptions.map((t) => (
+                                      <option key={t.tool_id} value={t.tool_id}>
+                                        {t.name} ({t.type}) {t.default_price ? `· ₹${t.default_price}` : ""} {t.default_vendor ? `· ${t.default_vendor}` : ""} {t.category ? `· [Cat ${t.category}]` : ""}
+                                      </option>
+                                    ))}
+                                  </datalist>
+
+                                  {matchedTool ? (
+                                    <div style={{ fontSize: 11, color: "#475569", marginTop: 4, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                      <span style={{ color: "#1e4e5c", fontWeight: 600 }}>{matchedTool.name}</span>
+                                      {matchedTool.category && (
+                                        <span style={{
+                                          fontSize: 9,
+                                          fontWeight: 700,
+                                          padding: "1px 5px",
+                                          borderRadius: 4,
+                                          background: matchedTool.category === "A" ? "#fee2e2" : matchedTool.category === "B" ? "#fef3c7" : "#e0f2fe",
+                                          color: matchedTool.category === "A" ? "#991b1b" : matchedTool.category === "B" ? "#92400e" : "#075985",
+                                        }}>
+                                          Cat {matchedTool.category}
+                                        </span>
+                                      )}
+                                      <span style={{ color: "#166534" }}>Store Avail: {matchedTool.current_avail}</span>
+                                      <span style={{ color: "var(--ink-soft)" }}>Bin: {matchedTool.storage_location || "Store"}</span>
+                                    </div>
+                                  ) : line.tool_id.trim() ? (
+                                    <div style={{ fontSize: 11, color: "#b45309", marginTop: 4, background: "#fffbeb", padding: "4px 8px", borderRadius: 4, border: "1px solid #fde68a", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                      <span>⚠️ <strong>{line.tool_id}</strong> is not in Master catalog</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          updatePRLine(idx, "is_new_tool", true);
+                                          if (!line.tool_name) updatePRLine(idx, "tool_name", line.tool_id);
+                                        }}
+                                        style={{ color: "#1d4ed8", fontWeight: 700, textDecoration: "underline", background: "none", border: "none", cursor: "pointer", fontSize: 11 }}
+                                      >
+                                        Click to add as New Tool ✨
+                                      </button>
+                                    </div>
+                                  ) : null}
                                 </div>
                               )}
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
+                            <td style={{ padding: "8px 10px", verticalAlign: "top" }}>
                               <input
                                 type="number"
                                 min="1"
@@ -3384,7 +3602,7 @@ export default function P2PConsole({
                                 required
                               />
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
+                            <td style={{ padding: "8px 10px", verticalAlign: "top" }}>
                               <input
                                 type="number"
                                 step="0.01"
@@ -3397,10 +3615,10 @@ export default function P2PConsole({
                                 required
                               />
                             </td>
-                            <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                            <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e", verticalAlign: "top" }}>
                               ₹{lineSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                             </td>
-                            <td style={{ padding: "8px 10px", textAlign: "center" }}>
+                            <td style={{ padding: "8px 10px", textAlign: "center", verticalAlign: "top" }}>
                               <button
                                 type="button"
                                 disabled={prLines.length <= 1}
@@ -3909,11 +4127,30 @@ export default function P2PConsole({
                                   </option>
                                 ))}
                               </datalist>
-                              {line.pr_no && (
-                                <div style={{ fontSize: 10, color: "#61407e", marginTop: 2 }}>
-                                  Linked PR: <strong>{line.pr_no}</strong>
-                                </div>
-                              )}
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, flexWrap: "wrap" }}>
+                                {line.is_new_tool && (
+                                  <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 5px", borderRadius: 4, fontSize: 9, fontWeight: 800 }}>
+                                    ✨ NEW TOOL
+                                  </span>
+                                )}
+                                {line.category && (
+                                  <span style={{
+                                    fontSize: 9,
+                                    fontWeight: 700,
+                                    padding: "1px 5px",
+                                    borderRadius: 4,
+                                    background: line.category === "A" ? "#fee2e2" : line.category === "B" ? "#fef3c7" : "#e0f2fe",
+                                    color: line.category === "A" ? "#991b1b" : line.category === "B" ? "#92400e" : "#075985",
+                                  }}>
+                                    Cat {line.category}
+                                  </span>
+                                )}
+                                {line.pr_no && (
+                                  <div style={{ fontSize: 10, color: "#61407e" }}>
+                                    Linked PR: <strong>{line.pr_no}</strong>
+                                  </div>
+                                )}
+                              </div>
                             </td>
                             <td style={{ padding: "8px 10px" }}>
                               <input
@@ -4195,8 +4432,31 @@ export default function P2PConsole({
                         <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
                           <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
                           <td style={{ padding: "8px 10px" }}>
-                            <strong style={{ color: "#1e4e5c" }}>{line.tool_id}</strong>
-                            {line.tool_name && <div style={{ fontSize: 11, color: "#64748b" }}>{line.tool_name}</div>}
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <strong style={{ color: "#1e4e5c" }}>{line.tool_id}</strong>
+                              {line.is_new_tool && (
+                                <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
+                                  ✨ NEW TOOL
+                                </span>
+                              )}
+                              {line.category && (
+                                <span style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: "1px 5px",
+                                  borderRadius: 4,
+                                  background: line.category === "A" ? "#fee2e2" : line.category === "B" ? "#fef3c7" : "#e0f2fe",
+                                  color: line.category === "A" ? "#991b1b" : line.category === "B" ? "#92400e" : "#075985",
+                                }}>
+                                  Cat {line.category}
+                                </span>
+                              )}
+                            </div>
+                            {line.tool_name && (
+                              <div style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
+                                {line.tool_name} {line.tool_type ? `· ${line.tool_type}` : ""} {line.brand || line.tool_brand ? `· ${line.brand || line.tool_brand}` : ""}
+                              </div>
+                            )}
                           </td>
                           <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>{line.qty} pcs</td>
                           <td style={{ padding: "8px 10px", textAlign: "right" }}>
@@ -4469,8 +4729,31 @@ export default function P2PConsole({
                       <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
                         <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
                         <td style={{ padding: "8px 10px" }}>
-                          <strong style={{ color: "#0f172a" }}>{line.tool_id}</strong>
-                          {line.tool_name && <div style={{ fontSize: 11, color: "#64748b" }}>{line.tool_name}</div>}
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <strong style={{ color: "#0f172a" }}>{line.tool_id}</strong>
+                            {(line as any).is_new_tool && (
+                              <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
+                                ✨ NEW TOOL
+                              </span>
+                            )}
+                            {(line as any).category && (
+                              <span style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: "1px 5px",
+                                borderRadius: 4,
+                                background: (line as any).category === "A" ? "#fee2e2" : (line as any).category === "B" ? "#fef3c7" : "#e0f2fe",
+                                color: (line as any).category === "A" ? "#991b1b" : (line as any).category === "B" ? "#92400e" : "#075985",
+                              }}>
+                                Cat {(line as any).category}
+                              </span>
+                            )}
+                          </div>
+                          {line.tool_name && (
+                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                              {line.tool_name} {(line as any).tool_type ? `· ${(line as any).tool_type}` : ""}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>{line.qty} pcs</td>
                         <td style={{ padding: "8px 10px", textAlign: "right" }}>
