@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
 import * as XLSX from "xlsx";
+import { parsePdfQuotation } from "@/lib/pdf-table";
 
 // GET /api/p2p/attachments - Download/view file or list attachments for an entity
 export async function GET(req: Request) {
@@ -32,10 +33,40 @@ export async function GET(req: Request) {
       }
       const buffer = Buffer.from(base64Content, "base64");
 
-      // Optional: Parse Excel / CSV into structured table data for in-browser table view
+      // Optional: Parse Excel / CSV / PDF into structured table data for in-browser table view
       const parseMode = searchParams.get("parse");
       if (parseMode === "table") {
         try {
+          const lowerName = (attachment.file_name || "").toLowerCase();
+          const isPdf = lowerName.endsWith(".pdf");
+
+          if (isPdf) {
+            const parsed = parsePdfQuotation(buffer);
+            if (parsed.rows && parsed.rows.length > 1) {
+              return NextResponse.json({
+                ok: true,
+                id: attachment.id,
+                file_name: attachment.file_name,
+                file_type: attachment.file_type,
+                quote_no: parsed.quoteNo,
+                quote_date: parsed.quoteDate,
+                vendor: parsed.vendor,
+                sheets: [
+                  {
+                    name: parsed.quoteNo || "Quotation Items",
+                    rows: parsed.rows,
+                  },
+                ],
+              });
+            } else {
+              return NextResponse.json({
+                ok: false,
+                is_scanned_pdf: true,
+                error: "No tabular text found in PDF document (may be a scanned drawing or visual file).",
+              });
+            }
+          }
+
           const workbook = XLSX.read(buffer, { type: "buffer" });
           const sheets = workbook.SheetNames.map((name) => {
             const sheet = workbook.Sheets[name];
@@ -43,13 +74,14 @@ export async function GET(req: Request) {
             return { name, rows: data };
           });
           return NextResponse.json({
+            ok: true,
             id: attachment.id,
             file_name: attachment.file_name,
             file_type: attachment.file_type,
             sheets,
           });
         } catch (excelErr: any) {
-          return NextResponse.json({ error: "Failed to parse file into table: " + excelErr.message }, { status: 400 });
+          return NextResponse.json({ ok: false, error: "Failed to parse file into table: " + excelErr.message }, { status: 400 });
         }
       }
 

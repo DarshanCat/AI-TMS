@@ -661,6 +661,9 @@ export default function P2PConsole({
   const [tablePreviewLoading, setTablePreviewLoading] = useState(false);
   const [tablePreviewData, setTablePreviewData] = useState<{
     sheets: Array<{ name: string; rows: any[][] }>;
+    quote_no?: string;
+    quote_date?: string;
+    vendor?: string;
   } | null>(null);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
   const [tablePreviewFilter, setTablePreviewFilter] = useState("");
@@ -1024,14 +1027,14 @@ export default function P2PConsole({
     }
   };
 
-  // Open attachment modal (spreadsheets open as parsed tables, PDFs/images open in-browser preview)
+  // Open attachment modal (spreadsheets and quotation PDFs open directly as parsed interactive tables!)
   const handleOpenAttachment = async (att: AttachmentItem) => {
     const fileName = (att.name || att.file_name || "").toLowerCase();
     const isSpreadsheet = fileName.endsWith(".xlsx") || fileName.endsWith(".xls") || fileName.endsWith(".csv");
     const isPdf = fileName.endsWith(".pdf");
     const isImage = fileName.endsWith(".png") || fileName.endsWith(".jpg") || fileName.endsWith(".jpeg") || fileName.endsWith(".webp");
 
-    if (isSpreadsheet) {
+    if (att.id && (isSpreadsheet || isPdf)) {
       setTablePreviewAttachment(att);
       setTablePreviewLoading(true);
       setTablePreviewData(null);
@@ -1040,19 +1043,25 @@ export default function P2PConsole({
       try {
         const res = await fetch(`/api/p2p/attachments?id=${att.id}&parse=table`);
         const json = await res.json();
-        if (json.ok && Array.isArray(json.sheets)) {
+        if (json.ok && Array.isArray(json.sheets) && json.sheets.length > 0 && json.sheets[0].rows && json.sheets[0].rows.length > 1) {
           setTablePreviewData(json);
-        } else {
-          throw new Error(json.error || "Failed to parse spreadsheet table");
+          return;
         }
       } catch (e: any) {
-        console.error("Spreadsheet preview error:", e);
-        alert("Could not preview spreadsheet as table: " + e.message);
-        setTablePreviewAttachment(null);
+        console.warn("Table extraction error, falling back to viewer:", e);
       } finally {
         setTablePreviewLoading(false);
       }
-    } else if (isPdf || isImage) {
+
+      // If PDF has no tabular items (e.g. pure drawing or scanned image), fallback to media viewer
+      if (isPdf) {
+        setTablePreviewAttachment(null);
+        setMediaPreviewAttachment(att);
+        return;
+      }
+    }
+
+    if (isPdf || isImage) {
       setMediaPreviewAttachment(att);
     } else {
       // Fallback: open in new tab
@@ -5707,6 +5716,28 @@ export default function P2PConsole({
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const att = tablePreviewAttachment;
+                    setTablePreviewAttachment(null);
+                    setTablePreviewData(null);
+                    setMediaPreviewAttachment(att);
+                  }}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: "#4338ca",
+                    background: "#e0e7ff",
+                    border: "1px solid #c7d2fe",
+                    borderRadius: 4,
+                    padding: "4px 10px",
+                    cursor: "pointer",
+                  }}
+                  title="View original visual document or PDF viewer"
+                >
+                  📄 Raw Visual View
+                </button>
                 <a
                   href={tablePreviewAttachment.url || `/api/p2p/attachments?id=${tablePreviewAttachment.id}`}
                   download={tablePreviewAttachment.name || tablePreviewAttachment.file_name}
@@ -5722,7 +5753,7 @@ export default function P2PConsole({
                   }}
                   title="Download file to computer"
                 >
-                  ⬇️ Download Original
+                  ⬇️ Download
                 </a>
                 <button
                   onClick={() => {
@@ -5735,6 +5766,43 @@ export default function P2PConsole({
                 </button>
               </div>
             </div>
+
+            {/* Vendor & Quotation Header Badge if extracted */}
+            {tablePreviewData && (tablePreviewData.quote_no || tablePreviewData.vendor) && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: 16,
+                  alignItems: "center",
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: 6,
+                  padding: "6px 12px",
+                  marginBottom: 10,
+                  fontSize: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                {tablePreviewData.quote_no && (
+                  <div>
+                    <span style={{ color: "#166534", fontWeight: 700 }}>Quotation Ref:</span>{" "}
+                    <strong style={{ color: "#0f172a" }}>{tablePreviewData.quote_no}</strong>
+                  </div>
+                )}
+                {tablePreviewData.quote_date && (
+                  <div>
+                    <span style={{ color: "#166534", fontWeight: 700 }}>Quote Date:</span>{" "}
+                    <strong>{tablePreviewData.quote_date}</strong>
+                  </div>
+                )}
+                {tablePreviewData.vendor && (
+                  <div>
+                    <span style={{ color: "#166534", fontWeight: 700 }}>Supplier:</span>{" "}
+                    <strong style={{ color: "#1e40af" }}>{tablePreviewData.vendor}</strong>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Sheets Tabs & Search Filter */}
             {tablePreviewData && tablePreviewData.sheets && tablePreviewData.sheets.length > 0 && (
@@ -5951,7 +6019,46 @@ export default function P2PConsole({
                     {mediaPreviewAttachment.name || mediaPreviewAttachment.file_name}
                   </strong>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const att = mediaPreviewAttachment;
+                      setMediaPreviewAttachment(null);
+                      handleOpenAttachment(att);
+                    }}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#0f766e",
+                      background: "#ccfbf1",
+                      border: "1px solid #99f6e4",
+                      borderRadius: 4,
+                      padding: "4px 10px",
+                      cursor: "pointer",
+                    }}
+                    title="Switch to interactive parsed table view"
+                  >
+                    📊 View as Table
+                  </button>
+                  <a
+                    href={fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#475569",
+                      background: "#f1f5f9",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: 4,
+                      padding: "4px 10px",
+                      textDecoration: "none",
+                    }}
+                    title="Open document in a dedicated full browser tab"
+                  >
+                    ↗️ Open in Tab
+                  </a>
                   <a
                     href={fileUrl}
                     download={mediaPreviewAttachment.name || mediaPreviewAttachment.file_name}
@@ -5980,7 +6087,7 @@ export default function P2PConsole({
               <div style={{ flex: 1, minHeight: 480, height: "78vh", overflow: "hidden", background: "#f8fafc", borderRadius: 4 }}>
                 {isPdf ? (
                   <iframe
-                    src={fileUrl}
+                    src={`${fileUrl}#view=FitH&toolbar=1`}
                     style={{ width: "100%", height: "100%", border: "none" }}
                     title={mediaPreviewAttachment.name || "PDF Document"}
                   />
