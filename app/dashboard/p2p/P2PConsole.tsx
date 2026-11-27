@@ -38,6 +38,11 @@ interface POLineItem {
   tool_id: string;
   tool_name?: string;
   qty: number;
+  uom?: string;
+  list_price?: number;
+  discount_pct?: number;
+  discounted_price?: number;
+  taxable_amount?: number;
   unit_price: number;
   total_price: number;
   vendor_rated_life: number;
@@ -55,6 +60,7 @@ export interface PRLineItem {
   tool_id: string;
   tool_name?: string;
   qty: number;
+  uom?: string;
   unit_price: number;
   total_price?: number;
   notes?: string;
@@ -106,6 +112,17 @@ interface POItem {
   qty: number;
   unit_price: number;
   total_price: number;
+  subtotal_amount?: number;
+  discount_amount?: number;
+  tax_type?: string;
+  gst_rate?: number;
+  cgst_pct?: number;
+  cgst_amount?: number;
+  sgst_pct?: number;
+  sgst_amount?: number;
+  igst_pct?: number;
+  igst_amount?: number;
+  tax_amount?: number;
   vendor_name: string;
   vendor_code: string;
   vendor_rated_life: number;
@@ -614,6 +631,8 @@ export default function P2PConsole({
   const [poAttachments, setPoAttachments] = useState<AttachmentItem[]>([]);
   const [isUploadingPOAttachment, setIsUploadingPOAttachment] = useState(false);
   const [revisingPo, setRevisingPo] = useState<POItem | null>(null);
+  const [poTaxType, setPoTaxType] = useState<"INTRA_CGST_SGST" | "INTER_IGST" | "EXEMPT">("INTRA_CGST_SGST");
+  const [poGstRate, setPoGstRate] = useState<number>(18);
   const [poLines, setPoLines] = useState<Array<{
     lineId: string;
     pr_id: number | null;
@@ -621,7 +640,13 @@ export default function P2PConsole({
     tool_id: string;
     tool_name: string;
     qty: number;
+    uom: string;
+    list_price: number;
+    discount_pct: number;
+    discounted_price: number;
+    taxable_amount: number;
     unit_price: number;
+    total_price: number;
     vendor_rated_life: number;
     life_uom: string;
     notes: string;
@@ -630,6 +655,19 @@ export default function P2PConsole({
     tool_type?: string;
     brand?: string;
   }>>([]);
+
+  // Attachment & PR Table Viewer Modals
+  const [tablePreviewAttachment, setTablePreviewAttachment] = useState<AttachmentItem | null>(null);
+  const [tablePreviewLoading, setTablePreviewLoading] = useState(false);
+  const [tablePreviewData, setTablePreviewData] = useState<{
+    sheets: Array<{ name: string; rows: any[][] }>;
+  } | null>(null);
+  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+  const [tablePreviewFilter, setTablePreviewFilter] = useState("");
+  const [mediaPreviewAttachment, setMediaPreviewAttachment] = useState<AttachmentItem | null>(null);
+
+  // Dedicated PR Line Items Table Modal
+  const [selectedPRForTableView, setSelectedPRForTableView] = useState<PRItem | null>(null);
 
   // Legacy single-line PO fallbacks
   const [poToolId, setPoToolId] = useState("");
@@ -986,6 +1024,42 @@ export default function P2PConsole({
     }
   };
 
+  // Open attachment modal (spreadsheets open as parsed tables, PDFs/images open in-browser preview)
+  const handleOpenAttachment = async (att: AttachmentItem) => {
+    const fileName = (att.name || att.file_name || "").toLowerCase();
+    const isSpreadsheet = fileName.endsWith(".xlsx") || fileName.endsWith(".xls") || fileName.endsWith(".csv");
+    const isPdf = fileName.endsWith(".pdf");
+    const isImage = fileName.endsWith(".png") || fileName.endsWith(".jpg") || fileName.endsWith(".jpeg") || fileName.endsWith(".webp");
+
+    if (isSpreadsheet) {
+      setTablePreviewAttachment(att);
+      setTablePreviewLoading(true);
+      setTablePreviewData(null);
+      setActiveSheetIndex(0);
+      setTablePreviewFilter("");
+      try {
+        const res = await fetch(`/api/p2p/attachments?id=${att.id}&parse=table`);
+        const json = await res.json();
+        if (json.ok && Array.isArray(json.sheets)) {
+          setTablePreviewData(json);
+        } else {
+          throw new Error(json.error || "Failed to parse spreadsheet table");
+        }
+      } catch (e: any) {
+        console.error("Spreadsheet preview error:", e);
+        alert("Could not preview spreadsheet as table: " + e.message);
+        setTablePreviewAttachment(null);
+      } finally {
+        setTablePreviewLoading(false);
+      }
+    } else if (isPdf || isImage) {
+      setMediaPreviewAttachment(att);
+    } else {
+      // Fallback: open in new tab
+      window.open(att.url || `/api/p2p/attachments?id=${att.id}`, "_blank");
+    }
+  };
+
   // Open direct PO modal (Accounts team)
   const openNewPOModal = () => {
     setRevisingPo(null);
@@ -996,6 +1070,8 @@ export default function P2PConsole({
     setPoExpectedDelivery("");
     setPoDescription("");
     setPoAttachments([]);
+    setPoTaxType("INTRA_CGST_SGST");
+    setPoGstRate(18);
     setPoLines([
       {
         lineId: "line-" + Date.now(),
@@ -1003,7 +1079,13 @@ export default function P2PConsole({
         tool_id: "",
         tool_name: "",
         qty: 1,
+        uom: "PCS",
+        list_price: 0,
+        discount_pct: 0,
+        discounted_price: 0,
+        taxable_amount: 0,
         unit_price: 0,
+        total_price: 0,
         vendor_rated_life: 60,
         life_uom: "Meters",
         notes: "",
@@ -1026,27 +1108,41 @@ export default function P2PConsole({
     const combinedDesc = [quoteNote, pr.description, pr.reason].filter(Boolean).join(" - ");
     setPoDescription(combinedDesc);
     setPoAttachments(pr.attachments || []);
+    setPoTaxType("INTRA_CGST_SGST");
+    setPoGstRate(18);
 
     if (pr.items && pr.items.length > 0) {
       setPoLines(
-        pr.items.map((it, idx) => ({
-          lineId: "line-" + Date.now() + "-" + idx,
-          pr_id: pr.id,
-          pr_no: pr.pr_no,
-          tool_id: it.tool_id,
-          tool_name: it.tool_name || it.tool_id,
-          qty: it.qty || 1,
-          unit_price: Number(it.unit_price) || 0,
-          vendor_rated_life: 60,
-          life_uom: "Meters",
-          notes: it.notes || pr.reason || "",
-          is_new_tool: it.is_new_tool,
-          category: it.category || "B",
-          tool_type: it.tool_type,
-          brand: it.brand || it.tool_brand,
-        }))
+        pr.items.map((it, idx) => {
+          const qty = Number(it.qty) || 1;
+          const price = Number(it.unit_price) || 0;
+          return {
+            lineId: "line-" + Date.now() + "-" + idx,
+            pr_id: pr.id,
+            pr_no: pr.pr_no,
+            tool_id: it.tool_id,
+            tool_name: it.tool_name || it.tool_id,
+            qty,
+            uom: it.uom || "PCS",
+            list_price: price,
+            discount_pct: 0,
+            discounted_price: price,
+            taxable_amount: Number((qty * price).toFixed(2)),
+            unit_price: price,
+            total_price: Number((qty * price).toFixed(2)),
+            vendor_rated_life: 60,
+            life_uom: "Meters",
+            notes: it.notes || pr.reason || "",
+            is_new_tool: it.is_new_tool,
+            category: it.category || "B",
+            tool_type: it.tool_type,
+            brand: it.brand || it.tool_brand,
+          };
+        })
       );
     } else {
+      const qty = Number(pr.qty) || 1;
+      const price = Number(pr.default_price) || 0;
       setPoLines([
         {
           lineId: "line-" + Date.now(),
@@ -1054,8 +1150,14 @@ export default function P2PConsole({
           pr_no: pr.pr_no,
           tool_id: pr.tool_id,
           tool_name: pr.tool_name,
-          qty: pr.qty,
-          unit_price: pr.default_price || 0,
+          qty,
+          uom: "PCS",
+          list_price: price,
+          discount_pct: 0,
+          discounted_price: price,
+          taxable_amount: Number((qty * price).toFixed(2)),
+          unit_price: price,
+          total_price: Number((qty * price).toFixed(2)),
           vendor_rated_life: pr.expected_life > 0 ? pr.expected_life : 60,
           life_uom: "Meters",
           notes: pr.description || pr.reason || "",
@@ -1070,29 +1172,50 @@ export default function P2PConsole({
     setRevisingPo(po);
     setPoPrId(po.pr_id || null);
     setPoVendorName(po.vendor_name || "");
-    setPoVendorCode("");
+    setPoVendorCode(po.vendor_code || "");
     setPoDeliveryTerms(po.delivery_terms || "Door Delivery - Freight Paid");
     setPoExpectedDelivery(po.expected_delivery ? po.expected_delivery.slice(0, 10) : "");
     const rejectionNotice = po.ceo_remarks ? `[Revision after CEO feedback: "${po.ceo_remarks}"]` : "[Revised PO]";
     setPoDescription(po.description ? `${rejectionNotice} - ${po.description}` : rejectionNotice);
     setPoAttachments(po.attachments || []);
+    setPoTaxType((po.tax_type as any) || "INTRA_CGST_SGST");
+    setPoGstRate(po.gst_rate !== undefined && po.gst_rate !== null ? Number(po.gst_rate) : 18);
 
     if (po.items && po.items.length > 0) {
       setPoLines(
-        po.items.map((it: any, idx: number) => ({
-          lineId: "line-" + Date.now() + "-" + idx,
-          pr_id: it.pr_id || po.pr_id || null,
-          pr_no: it.pr_no || po.pr_no || "",
-          tool_id: it.tool_id,
-          tool_name: it.tool_name || it.tool_id,
-          qty: it.qty || 1,
-          unit_price: Number(it.unit_price) || 0,
-          vendor_rated_life: it.vendor_rated_life || 60,
-          life_uom: it.life_uom || "Meters",
-          notes: it.notes || "",
-        }))
+        po.items.map((it: any, idx: number) => {
+          const q = Number(it.qty) || 1;
+          const listP = Number(it.list_price || it.unit_price || 0);
+          const discPct = Number(it.discount_pct || 0);
+          const discP = Number(it.discounted_price || (listP * (1 - discPct / 100)) || it.unit_price || 0);
+          const taxable = Number(it.taxable_amount || it.total_price || (q * discP).toFixed(2));
+          return {
+            lineId: String(it.id || ("line-" + Date.now() + "-" + idx)),
+            pr_id: it.pr_id || po.pr_id || null,
+            pr_no: it.pr_no || po.pr_no || "",
+            tool_id: it.tool_id,
+            tool_name: it.tool_name || it.tool_id,
+            qty: q,
+            uom: it.uom || it.life_uom || "PCS",
+            list_price: listP,
+            discount_pct: discPct,
+            discounted_price: discP,
+            taxable_amount: taxable,
+            unit_price: discP,
+            total_price: taxable,
+            vendor_rated_life: it.vendor_rated_life || 60,
+            life_uom: it.life_uom || "Meters",
+            notes: it.notes || "",
+            is_new_tool: it.is_new_tool,
+            category: it.category || "B",
+            tool_type: it.tool_type,
+            brand: it.brand,
+          };
+        })
       );
     } else {
+      const q = Number(po.qty) || 1;
+      const listP = Number(po.unit_price) || 0;
       setPoLines([
         {
           lineId: "line-" + Date.now(),
@@ -1100,8 +1223,14 @@ export default function P2PConsole({
           pr_no: po.pr_no || "",
           tool_id: po.tool_id,
           tool_name: po.tool_name || po.tool_id,
-          qty: po.qty,
-          unit_price: po.unit_price || 0,
+          qty: q,
+          uom: "PCS",
+          list_price: listP,
+          discount_pct: 0,
+          discounted_price: listP,
+          taxable_amount: Number((q * listP).toFixed(2)),
+          unit_price: listP,
+          total_price: Number((q * listP).toFixed(2)),
           vendor_rated_life: po.vendor_rated_life || 60,
           life_uom: po.life_uom || "Meters",
           notes: po.description || "",
@@ -1121,7 +1250,13 @@ export default function P2PConsole({
         tool_id: "",
         tool_name: "",
         qty: 1,
+        uom: "PCS",
+        list_price: 0,
+        discount_pct: 0,
+        discounted_price: 0,
+        taxable_amount: 0,
         unit_price: 0,
+        total_price: 0,
         vendor_rated_life: 60,
         life_uom: "Meters",
         notes: "",
@@ -1133,6 +1268,44 @@ export default function P2PConsole({
     setPoLines((prev) => {
       const next = [...prev];
       next[index] = { ...next[index], [field]: value };
+      return next;
+    });
+  };
+
+  const updatePOLineCommercials = (index: number, updates: Partial<typeof poLines[0]>) => {
+    setPoLines((prev) => {
+      const next = [...prev];
+      const current = { ...next[index], ...updates };
+
+      let qty = Number(current.qty) || 1;
+      let listPrice = Number(current.list_price) || 0;
+      let discPct = Number(current.discount_pct) || 0;
+      if (discPct < 0) discPct = 0;
+      if (discPct > 100) discPct = 100;
+
+      let discountedPrice = current.discounted_price !== undefined ? Number(current.discounted_price) : listPrice;
+      if (updates.discount_pct !== undefined || updates.list_price !== undefined) {
+        discountedPrice = Number((listPrice * (1 - discPct / 100)).toFixed(2));
+      } else if (updates.discounted_price !== undefined && listPrice > 0) {
+        discPct = Number((((listPrice - discountedPrice) / listPrice) * 100).toFixed(2));
+      }
+
+      if (discountedPrice <= 0 && listPrice > 0) {
+        discountedPrice = Number((listPrice * (1 - discPct / 100)).toFixed(2));
+      }
+
+      const taxableAmount = Number((qty * discountedPrice).toFixed(2));
+
+      next[index] = {
+        ...current,
+        qty,
+        list_price: listPrice,
+        discount_pct: discPct,
+        discounted_price: discountedPrice,
+        unit_price: discountedPrice,
+        taxable_amount: taxableAmount,
+        total_price: taxableAmount,
+      };
       return next;
     });
   };
@@ -1164,7 +1337,8 @@ export default function P2PConsole({
         setMsg({ ok: false, text: `Line #${i + 1}: Quantity must be at least 1.` });
         return;
       }
-      if (line.unit_price <= 0) {
+      const unitP = line.discounted_price || line.unit_price || line.list_price;
+      if (unitP <= 0) {
         setMsg({ ok: false, text: `Line #${i + 1}: Unit price must be greater than zero.` });
         return;
       }
@@ -1180,6 +1354,8 @@ export default function P2PConsole({
           body: JSON.stringify({
             id: revisingPo.id,
             action: "revise_and_resubmit",
+            tax_type: poTaxType,
+            gst_rate: poGstRate,
             delivery_terms: poDeliveryTerms.trim(),
             expected_delivery: poExpectedDelivery || null,
             description: poDescription.trim(),
@@ -1187,8 +1363,15 @@ export default function P2PConsole({
             items: poLines.map((line) => ({
               id: line.lineId?.startsWith("line-") ? undefined : Number(line.lineId),
               qty: Number(line.qty) || 1,
-              unit_price: Number(line.unit_price) || 0,
+              uom: line.uom || "PCS",
+              list_price: Number(line.list_price || line.unit_price) || 0,
+              discount_pct: Number(line.discount_pct) || 0,
+              discounted_price: Number(line.discounted_price || line.unit_price) || 0,
+              taxable_amount: Number(line.taxable_amount || line.total_price) || 0,
+              unit_price: Number(line.discounted_price || line.unit_price) || 0,
+              total_price: Number(line.taxable_amount || line.total_price) || 0,
               vendor_rated_life: line.vendor_rated_life,
+              life_uom: line.life_uom || "Meters",
               notes: line.notes,
             })),
           }),
@@ -1219,14 +1402,22 @@ export default function P2PConsole({
           expected_delivery: poExpectedDelivery || null,
           description: poDescription.trim(),
           attachments: poAttachments,
+          tax_type: poTaxType,
+          gst_rate: poGstRate,
           items: poLines.map((line) => ({
             pr_id: line.pr_id,
             tool_id: line.tool_id.trim(),
             tool_name: line.tool_name?.trim() || line.tool_id.trim(),
             qty: line.qty,
-            unit_price: line.unit_price,
+            uom: line.uom || "PCS",
+            list_price: Number(line.list_price || line.unit_price) || 0,
+            discount_pct: Number(line.discount_pct) || 0,
+            discounted_price: Number(line.discounted_price || line.unit_price) || 0,
+            taxable_amount: Number(line.taxable_amount || line.total_price) || 0,
+            unit_price: Number(line.discounted_price || line.unit_price) || 0,
+            total_price: Number(line.taxable_amount || line.total_price) || 0,
             vendor_rated_life: line.vendor_rated_life,
-            life_uom: line.life_uom,
+            life_uom: line.life_uom || "Meters",
             notes: line.notes,
             is_new_tool: Boolean(line.is_new_tool),
             category: line.category || "B",
@@ -2165,9 +2356,27 @@ export default function P2PConsole({
                         <td>
                           {pr.items && pr.items.length > 1 ? (
                             <div>
-                              <div style={{ display: "inline-block", background: "#e0f2fe", color: "#0369a1", border: "1px solid #bae6fd", borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
-                                📦 {pr.items.length} Tool Lines
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPRForTableView(pr)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  background: "#e0f2fe",
+                                  color: "#0369a1",
+                                  border: "1px solid #bae6fd",
+                                  borderRadius: 4,
+                                  padding: "3px 8px",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  marginBottom: 4,
+                                }}
+                                title="Click to view full requisition line items as interactive table"
+                              >
+                                📊 View Items Table ({pr.items.length})
+                              </button>
                               <div style={{ fontSize: 11, color: "#334155", lineHeight: 1.35 }}>
                                 {pr.items.slice(0, 3).map((it, idx) => (
                                   <div key={idx} style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -2177,7 +2386,7 @@ export default function P2PConsole({
                                         New
                                       </span>
                                     )}
-                                    ({it.qty} pcs @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
+                                    ({it.qty} {it.uom || "pcs"} @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
                                   </div>
                                 ))}
                                 {pr.items.length > 3 && (
@@ -2199,6 +2408,27 @@ export default function P2PConsole({
                                 <strong style={{ color: "#1e4e5c" }}>{pr.tool_id}</strong> {pr.tool_type ? `· ${pr.tool_type}` : ""}
                                 {pr.current_avail !== undefined ? ` · Store Avail: ${pr.current_avail}` : ""}
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPRForTableView(pr)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  background: "#f1f5f9",
+                                  color: "#334155",
+                                  border: "1px solid #cbd5e1",
+                                  borderRadius: 4,
+                                  padding: "2px 6px",
+                                  fontSize: 10,
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  marginTop: 4,
+                                }}
+                                title="Click to view full specs & inventory table"
+                              >
+                                📊 View Item Table
+                              </button>
                             </div>
                           )}
 
@@ -2215,15 +2445,12 @@ export default function P2PConsole({
                           {pr.attachments && pr.attachments.length > 0 && (
                             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
                               {pr.attachments.map((att) => {
-                                const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
                                 const fileName = att.name || att.file_name || "Attachment";
                                 return (
-                                  <a
+                                  <button
                                     key={att.id}
-                                    href={fileUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    download={fileName}
+                                    type="button"
+                                    onClick={() => handleOpenAttachment(att)}
                                     style={{
                                       fontSize: 10,
                                       fontWeight: 700,
@@ -2232,15 +2459,15 @@ export default function P2PConsole({
                                       border: "1px solid #86efac",
                                       borderRadius: 4,
                                       padding: "2px 6px",
-                                      textDecoration: "none",
+                                      cursor: "pointer",
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 3,
                                     }}
-                                    title={`Click to view/download ${fileName}`}
+                                    title={`Click to open ${fileName} as interactive table / preview`}
                                   >
                                     📎 {fileName}
-                                  </a>
+                                  </button>
                                 );
                               })}
                             </div>
@@ -2461,15 +2688,12 @@ export default function P2PConsole({
                           {po.attachments && po.attachments.length > 0 && (
                             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
                               {po.attachments.map((att) => {
-                                const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
                                 const fileName = att.name || att.file_name || "Attachment";
                                 return (
-                                  <a
+                                  <button
                                     key={att.id}
-                                    href={fileUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    download={fileName}
+                                    type="button"
+                                    onClick={() => handleOpenAttachment(att)}
                                     style={{
                                       fontSize: 10,
                                       fontWeight: 700,
@@ -2478,15 +2702,15 @@ export default function P2PConsole({
                                       border: "1px solid #86efac",
                                       borderRadius: 4,
                                       padding: "2px 6px",
-                                      textDecoration: "none",
+                                      cursor: "pointer",
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 3,
                                     }}
-                                    title={`Click to view/download ${fileName}`}
+                                    title={`Click to open ${fileName} as interactive table / preview`}
                                   >
                                     📎 {fileName}
-                                  </a>
+                                  </button>
                                 );
                               })}
                             </div>
@@ -4124,7 +4348,7 @@ export default function P2PConsole({
 
               {/* PO Line Items Section */}
               <div style={{ marginBottom: 18 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
                   <label style={{ fontSize: 13, fontWeight: 800, color: "#0f172a", margin: 0 }}>
                     📦 Purchase Order Line Items ({poLines.length})
                   </label>
@@ -4146,28 +4370,85 @@ export default function P2PConsole({
                   </button>
                 </div>
 
+                {/* GST & Tax Configuration Bar */}
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 6,
+                    padding: "10px 14px",
+                    marginBottom: 12,
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: "#1e293b" }}>🏛️ Tax / GST Structure:</span>
+                    <select
+                      className="select"
+                      value={poTaxType}
+                      onChange={(e) => setPoTaxType(e.target.value as any)}
+                      style={{ padding: "5px 10px", fontSize: 12, fontWeight: 700, borderColor: "#61407e", color: "#61407e" }}
+                    >
+                      <option value="INTRA_CGST_SGST">Intra-State: CGST (9%) + SGST (9%) = 18% GST</option>
+                      <option value="INTER_IGST">Inter-State: IGST (18% Integrated GST)</option>
+                      <option value="EXEMPT">Exempted / Zero Tax (0% GST)</option>
+                    </select>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: "#64748b" }}>GST Rate:</span>
+                      <select
+                        className="select"
+                        value={poGstRate}
+                        onChange={(e) => setPoGstRate(Number(e.target.value))}
+                        disabled={poTaxType === "EXEMPT"}
+                        style={{ padding: "5px 8px", fontSize: 12, fontWeight: 600, width: 85 }}
+                      >
+                        <option value={18}>18%</option>
+                        <option value={12}>12%</option>
+                        <option value={28}>28%</option>
+                        <option value={5}>5%</option>
+                        <option value={0}>0%</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11, color: "#475569", background: "#f1f5f9", padding: "4px 8px", borderRadius: 4 }}>
+                    {poTaxType === "INTRA_CGST_SGST" && `Intra-State: CGST ${(poGstRate / 2).toFixed(1)}% + SGST ${(poGstRate / 2).toFixed(1)}%`}
+                    {poTaxType === "INTER_IGST" && `Inter-State: IGST ${poGstRate}%`}
+                    {poTaxType === "EXEMPT" && "Exempted / Nil Tax"}
+                  </div>
+                </div>
+
                 <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                     <thead>
                       <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
-                        <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
-                        <th style={{ padding: "8px 10px", width: "32%" }}>Master Tool ID &amp; Specs *</th>
-                        <th style={{ padding: "8px 10px", width: "12%" }}>Qty *</th>
-                        <th style={{ padding: "8px 10px", width: "16%" }}>Unit Price (₹) *</th>
-                        <th style={{ padding: "8px 10px", width: "18%" }}>Rated Life Benchmark</th>
-                        <th style={{ padding: "8px 10px", width: "14%", textAlign: "right" }}>Line Total (₹)</th>
-                        <th style={{ padding: "8px 10px", width: "4%", textAlign: "center" }}></th>
+                        <th style={{ padding: "8px 8px", width: "3%" }}>#</th>
+                        <th style={{ padding: "8px 8px", width: "26%" }}>Master Tool ID &amp; Specs *</th>
+                        <th style={{ padding: "8px 8px", width: "15%" }}>Qty &amp; UOM *</th>
+                        <th style={{ padding: "8px 8px", width: "14%" }}>List Price (₹) *</th>
+                        <th style={{ padding: "8px 8px", width: "13%" }}>Disc % / Net Price</th>
+                        <th style={{ padding: "8px 8px", width: "13%" }}>Rated Life</th>
+                        <th style={{ padding: "8px 8px", width: "13%", textAlign: "right" }}>Taxable Total (₹)</th>
+                        <th style={{ padding: "8px 6px", width: "3%", textAlign: "center" }}></th>
                       </tr>
                     </thead>
                     <tbody>
                       {poLines.map((line, idx) => {
-                        const lineSubtotal = (line.qty || 0) * (line.unit_price || 0);
+                        const rawListP = Number(line.list_price || line.unit_price || 0);
+                        const discPct = Number(line.discount_pct || 0);
+                        const discPrice = Number(line.discounted_price || (rawListP * (1 - discPct / 100)) || rawListP);
+                        const taxableLineTotal = Number(line.taxable_amount || (Number(line.qty) * discPrice) || 0);
+                        const totalSaved = Math.max(0, (Number(line.qty) * rawListP) - taxableLineTotal);
+
                         return (
                           <tr key={line.lineId} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
-                            <td style={{ padding: "8px 10px", color: "var(--ink-soft)", fontWeight: 700 }}>
+                            <td style={{ padding: "8px 8px", color: "var(--ink-soft)", fontWeight: 700 }}>
                               {idx + 1}
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
+                            <td style={{ padding: "8px 8px" }}>
                               <input
                                 list={`tool-list-${idx}`}
                                 className="input"
@@ -4179,8 +4460,8 @@ export default function P2PConsole({
                                   updatePOLine(idx, "tool_id", val);
                                   if (matched) {
                                     updatePOLine(idx, "tool_name", matched.name);
-                                    if (!line.unit_price && matched.default_price) {
-                                      updatePOLine(idx, "unit_price", matched.default_price);
+                                    if (!line.list_price && matched.default_price) {
+                                      updatePOLineCommercials(idx, { list_price: matched.default_price });
                                     }
                                     if (!line.vendor_rated_life && matched.expected_life) {
                                       updatePOLine(idx, "vendor_rated_life", matched.expected_life);
@@ -4222,44 +4503,80 @@ export default function P2PConsole({
                                 )}
                               </div>
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
-                              <input
-                                type="number"
-                                min="1"
-                                className="input"
-                                value={line.qty}
-                                onChange={(e) => updatePOLine(idx, "qty", parseInt(e.target.value, 10) || 1)}
-                                style={{ padding: "6px 8px", fontSize: 12 }}
-                                required
-                              />
+                            <td style={{ padding: "8px 8px" }}>
+                              <div style={{ display: "flex", gap: 4 }}>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  className="input"
+                                  value={line.qty}
+                                  onChange={(e) => updatePOLineCommercials(idx, { qty: parseInt(e.target.value, 10) || 1 })}
+                                  style={{ padding: "6px 6px", fontSize: 12, width: 55 }}
+                                  required
+                                />
+                                <select
+                                  className="select"
+                                  value={line.uom || "PCS"}
+                                  onChange={(e) => updatePOLine(idx, "uom", e.target.value)}
+                                  style={{ padding: "6px 4px", fontSize: 11, width: 65, fontWeight: 600 }}
+                                >
+                                  <option value="PCS">PCS</option>
+                                  <option value="NOS">NOS</option>
+                                  <option value="SET">SET</option>
+                                  <option value="MTR">MTR</option>
+                                  <option value="PKT">PKT</option>
+                                  <option value="ROLL">ROLL</option>
+                                  <option value="KG">KG</option>
+                                </select>
+                              </div>
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
+                            <td style={{ padding: "8px 8px" }}>
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0.01"
                                 className="input"
-                                value={line.unit_price}
-                                onChange={(e) => updatePOLine(idx, "unit_price", parseFloat(e.target.value) || 0)}
-                                style={{ padding: "6px 8px", fontSize: 12 }}
+                                value={line.list_price || line.unit_price || ""}
+                                onChange={(e) => updatePOLineCommercials(idx, { list_price: parseFloat(e.target.value) || 0 })}
+                                placeholder="0.00"
+                                style={{ padding: "6px 8px", fontSize: 12, fontWeight: 600 }}
                                 required
                               />
                             </td>
-                            <td style={{ padding: "8px 10px" }}>
-                              <div style={{ display: "flex", gap: 4 }}>
+                            <td style={{ padding: "8px 8px" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  className="input"
+                                  value={line.discount_pct || ""}
+                                  onChange={(e) => updatePOLineCommercials(idx, { discount_pct: parseFloat(e.target.value) || 0 })}
+                                  placeholder="0"
+                                  style={{ padding: "6px 4px", fontSize: 11, width: 50 }}
+                                />
+                                <span style={{ fontSize: 11, color: "#64748b" }}>%</span>
+                              </div>
+                              <div style={{ fontSize: 10, color: "#475569", marginTop: 3 }}>
+                                Net: ₹{discPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </div>
+                            </td>
+                            <td style={{ padding: "8px 8px" }}>
+                              <div style={{ display: "flex", gap: 3 }}>
                                 <input
                                   type="number"
                                   step="0.1"
                                   className="input"
                                   value={line.vendor_rated_life}
                                   onChange={(e) => updatePOLine(idx, "vendor_rated_life", parseFloat(e.target.value) || 0)}
-                                  style={{ padding: "6px 8px", fontSize: 12, width: 70 }}
+                                  style={{ padding: "6px 6px", fontSize: 11, width: 50 }}
                                 />
                                 <select
                                   className="select"
-                                  value={line.life_uom}
+                                  value={line.life_uom || "Meters"}
                                   onChange={(e) => updatePOLine(idx, "life_uom", e.target.value)}
-                                  style={{ padding: "6px 4px", fontSize: 11 }}
+                                  style={{ padding: "6px 2px", fontSize: 10 }}
                                 >
                                   <option value="Meters">M</option>
                                   <option value="Pieces">Pcs</option>
@@ -4268,10 +4585,15 @@ export default function P2PConsole({
                                 </select>
                               </div>
                             </td>
-                            <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
-                              ₹{lineSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            <td style={{ padding: "8px 8px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                              ₹{taxableLineTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              {totalSaved > 0 && (
+                                <div style={{ fontSize: 9, color: "#16a34a", fontWeight: 600 }}>
+                                  Saved ₹{totalSaved.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                </div>
+                              )}
                             </td>
-                            <td style={{ padding: "8px 10px", textAlign: "center" }}>
+                            <td style={{ padding: "8px 6px", textAlign: "center" }}>
                               <button
                                 type="button"
                                 disabled={poLines.length <= 1}
@@ -4296,30 +4618,118 @@ export default function P2PConsole({
                   </table>
                 </div>
 
-                {/* Grand Total Bar */}
-                <div
-                  style={{
-                    background: "#f0fdf4",
-                    border: "1px solid #bbf7d0",
-                    borderRadius: 6,
-                    padding: "10px 16px",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginTop: 10,
-                  }}
-                >
-                  <div style={{ fontSize: 12, color: "#166534" }}>
-                    Total Lines: <strong>{poLines.length}</strong> | Total Quantity:{" "}
-                    <strong>{poLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}</strong> pcs
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
-                    Grand Total Order Value: ₹
-                    {poLines
-                      .reduce((sum, l) => sum + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0)
-                      .toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </div>
-                </div>
+                {/* Grand Total & GST Breakdown Bar */}
+                {(() => {
+                  const grossList = poLines.reduce(
+                    (s, l) => s + (Number(l.qty) || 0) * (Number(l.list_price || l.unit_price) || 0),
+                    0
+                  );
+                  const taxableSubtotal = poLines.reduce(
+                    (s, l) =>
+                      s +
+                      (Number(l.taxable_amount) ||
+                        (Number(l.qty) || 0) * (Number(l.discounted_price || l.unit_price) || 0)),
+                    0
+                  );
+                  const totalDiscount = Math.max(0, grossList - taxableSubtotal);
+
+                  let cgst = 0;
+                  let sgst = 0;
+                  let igst = 0;
+                  let taxTotal = 0;
+
+                  if (poTaxType === "INTER_IGST") {
+                    igst = Number(((taxableSubtotal * poGstRate) / 100).toFixed(2));
+                    taxTotal = igst;
+                  } else if (poTaxType === "EXEMPT" || poGstRate === 0) {
+                    taxTotal = 0;
+                  } else {
+                    cgst = Number(((taxableSubtotal * (poGstRate / 2)) / 100).toFixed(2));
+                    sgst = Number(((taxableSubtotal * (poGstRate / 2)) / 100).toFixed(2));
+                    taxTotal = Number((cgst + sgst).toFixed(2));
+                  }
+                  const grandTotal = Number((taxableSubtotal + taxTotal).toFixed(2));
+
+                  return (
+                    <div
+                      style={{
+                        background: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        borderRadius: 6,
+                        padding: "12px 16px",
+                        marginTop: 10,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                          gap: 10,
+                          fontSize: 12,
+                          borderBottom: "1px solid #dcfce7",
+                          paddingBottom: 10,
+                          marginBottom: 10,
+                        }}
+                      >
+                        <div>
+                          <span style={{ color: "#64748b" }}>Gross List Total:</span>
+                          <div style={{ fontWeight: 700, color: "#1e293b", fontSize: 13 }}>
+                            ₹{grossList.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                        <div>
+                          <span style={{ color: "#64748b" }}>Total Discount (-):</span>
+                          <div style={{ fontWeight: 700, color: totalDiscount > 0 ? "#16a34a" : "#64748b", fontSize: 13 }}>
+                            -₹{totalDiscount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                        <div>
+                          <span style={{ color: "#64748b" }}>Taxable Subtotal:</span>
+                          <div style={{ fontWeight: 700, color: "#0f766e", fontSize: 13 }}>
+                            ₹{taxableSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                        {poTaxType === "INTRA_CGST_SGST" ? (
+                          <>
+                            <div>
+                              <span style={{ color: "#64748b" }}>CGST ({(poGstRate / 2).toFixed(1)}%):</span>
+                              <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                                +₹{cgst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                            <div>
+                              <span style={{ color: "#64748b" }}>SGST ({(poGstRate / 2).toFixed(1)}%):</span>
+                              <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                                +₹{sgst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                          </>
+                        ) : poTaxType === "INTER_IGST" ? (
+                          <div>
+                            <span style={{ color: "#64748b" }}>IGST ({poGstRate}%):</span>
+                            <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                              +₹{igst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <span style={{ color: "#64748b" }}>GST:</span>
+                            <div style={{ fontWeight: 700, color: "#64748b", fontSize: 13 }}>Exempt (0%)</div>
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                        <div style={{ fontSize: 12, color: "#166534" }}>
+                          Total Lines: <strong>{poLines.length}</strong> | Total Quantity:{" "}
+                          <strong>{poLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}</strong> {poLines[0]?.uom || "pcs"}
+                        </div>
+                        <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
+                          Grand Total Order Value (Incl. GST): ₹{grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Action Buttons */}
@@ -4585,16 +4995,13 @@ export default function P2PConsole({
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {selectedPRForReview.attachments.map((att) => {
-                      const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
                       const fileName = att.name || att.file_name || "Attachment";
                       const fileSize = att.size || att.file_size;
                       return (
-                        <a
+                        <button
                           key={att.id}
-                          href={fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={fileName}
+                          type="button"
+                          onClick={() => handleOpenAttachment(att)}
                           style={{
                             display: "flex",
                             alignItems: "center",
@@ -4606,15 +5013,16 @@ export default function P2PConsole({
                             color: "#047857",
                             fontWeight: 700,
                             fontSize: 12,
-                            textDecoration: "none",
                             cursor: "pointer",
+                            textAlign: "left",
+                            width: "100%",
                           }}
                         >
                           <span style={{ fontSize: 16 }}>📄</span>
                           <span style={{ wordBreak: "break-all" }}>{fileName}</span>
                           {fileSize && <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>({Math.round(fileSize / 1024)} KB)</span>}
-                          <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>Download / Open ➔</span>
-                        </a>
+                          <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>📊 Click to Open Table / Preview ➔</span>
+                        </button>
                       );
                     })}
                   </div>
@@ -4776,14 +5184,15 @@ export default function P2PConsole({
                 📦 PO Line Items Breakdown ({selectedPOForCEO.items?.length || 1})
               </div>
               <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                   <thead>
                     <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
-                      <th style={{ padding: "8px 10px", width: "6%" }}>#</th>
+                      <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
                       <th style={{ padding: "8px 10px" }}>Tool ID &amp; Specs</th>
-                      <th style={{ padding: "8px 10px", width: "12%", textAlign: "center" }}>Qty</th>
-                      <th style={{ padding: "8px 10px", width: "18%", textAlign: "right" }}>Unit Price</th>
-                      <th style={{ padding: "8px 10px", width: "20%", textAlign: "right" }}>Line Total</th>
+                      <th style={{ padding: "8px 10px", width: "14%", textAlign: "center" }}>Qty &amp; UOM</th>
+                      <th style={{ padding: "8px 10px", width: "15%", textAlign: "right" }}>List Price (₹)</th>
+                      <th style={{ padding: "8px 10px", width: "15%", textAlign: "right" }}>Disc % / Net Price</th>
+                      <th style={{ padding: "8px 10px", width: "18%", textAlign: "right" }}>Taxable Total (₹)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -4794,71 +5203,145 @@ export default function P2PConsole({
                             tool_id: selectedPOForCEO.tool_id,
                             tool_name: selectedPOForCEO.tool_name,
                             qty: selectedPOForCEO.qty,
+                            uom: selectedPOForCEO.life_uom || "PCS",
+                            list_price: selectedPOForCEO.unit_price,
+                            discount_pct: 0,
+                            discounted_price: selectedPOForCEO.unit_price,
+                            taxable_amount: selectedPOForCEO.total_price,
                             unit_price: selectedPOForCEO.unit_price,
                             total_price: selectedPOForCEO.total_price,
                           },
                         ]
-                    ).map((line, idx) => (
-                      <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
-                        <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
-                        <td style={{ padding: "8px 10px" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <strong style={{ color: "#0f172a" }}>{line.tool_id}</strong>
-                            {(line as any).is_new_tool && (
-                              <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
-                                ✨ NEW TOOL
-                              </span>
-                            )}
-                            {(line as any).category && (
-                              <span style={{
-                                fontSize: 10,
-                                fontWeight: 700,
-                                padding: "1px 5px",
-                                borderRadius: 4,
-                                background: (line as any).category === "A" ? "#fee2e2" : (line as any).category === "B" ? "#fef3c7" : "#e0f2fe",
-                                color: (line as any).category === "A" ? "#991b1b" : (line as any).category === "B" ? "#92400e" : "#075985",
-                              }}>
-                                Cat {(line as any).category}
-                              </span>
-                            )}
-                          </div>
-                          {line.tool_name && (
-                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
-                              {line.tool_name} {(line as any).tool_type ? `· ${(line as any).tool_type}` : ""}
+                    ).map((line, idx) => {
+                      const rawListP = Number((line as any).list_price || line.unit_price || 0);
+                      const discPct = Number((line as any).discount_pct || 0);
+                      const netP = Number((line as any).discounted_price || (rawListP * (1 - discPct / 100)) || line.unit_price || 0);
+                      const taxable = Number((line as any).taxable_amount || line.total_price || (line.qty * netP) || 0);
+
+                      return (
+                        <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                          <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
+                          <td style={{ padding: "8px 10px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <strong style={{ color: "#0f172a" }}>{line.tool_id}</strong>
+                              {(line as any).is_new_tool && (
+                                <span style={{ background: "#dbeafe", color: "#1e40af", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
+                                  ✨ NEW TOOL
+                                </span>
+                              )}
+                              {(line as any).category && (
+                                <span style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: "1px 5px",
+                                  borderRadius: 4,
+                                  background: (line as any).category === "A" ? "#fee2e2" : (line as any).category === "B" ? "#fef3c7" : "#e0f2fe",
+                                  color: (line as any).category === "A" ? "#991b1b" : (line as any).category === "B" ? "#92400e" : "#075985",
+                                }}>
+                                  Cat {(line as any).category}
+                                </span>
+                              )}
                             </div>
-                          )}
-                        </td>
-                        <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>{line.qty} pcs</td>
-                        <td style={{ padding: "8px 10px", textAlign: "right" }}>
-                          ₹{Number(line.unit_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </td>
-                        <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
-                          ₹{Number(line.total_price || line.qty * line.unit_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    ))}
+                            {line.tool_name && (
+                              <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                                {line.tool_name} {(line as any).tool_type ? `· ${(line as any).tool_type}` : ""}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>
+                            {line.qty} {(line as any).uom || "PCS"}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                            ₹{rawListP.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                            {discPct > 0 ? (
+                              <div>
+                                <span style={{ color: "#16a34a", fontWeight: 700 }}>-{discPct}%</span>
+                                <div style={{ fontSize: 11, color: "#475569" }}>
+                                  ₹{netP.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                </div>
+                              </div>
+                            ) : (
+                              <span>-</span>
+                            )}
+                          </td>
+                          <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                            ₹{taxable.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
-              {/* Total Order Value Box */}
+              {/* Total Order Value & Tax Breakdown Box */}
               <div
                 style={{
                   background: "#f0fdf4",
                   border: "2px solid #86efac",
                   borderRadius: 6,
                   padding: "12px 18px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
                   marginTop: 10,
                 }}
               >
-                <div style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}>
-                  Total Authorized Procurement Value
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10, fontSize: 12, borderBottom: "1px solid #bbf7d0", paddingBottom: 8, marginBottom: 8 }}>
+                  <div>
+                    <span style={{ color: "#64748b" }}>Gross Total:</span>
+                    <div style={{ fontWeight: 700, color: "#1e293b", fontSize: 13 }}>
+                      ₹{Number(selectedPOForCEO.subtotal_amount || selectedPOForCEO.total_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b" }}>Total Discount (-):</span>
+                    <div style={{ fontWeight: 700, color: selectedPOForCEO.discount_amount ? "#16a34a" : "#64748b", fontSize: 13 }}>
+                      -₹{Number(selectedPOForCEO.discount_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div>
+                    <span style={{ color: "#64748b" }}>Taxable Subtotal:</span>
+                    <div style={{ fontWeight: 700, color: "#0f766e", fontSize: 13 }}>
+                      ₹{(Number(selectedPOForCEO.subtotal_amount || selectedPOForCEO.total_price) - Number(selectedPOForCEO.discount_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  {selectedPOForCEO.tax_type === "INTER_IGST" ? (
+                    <div>
+                      <span style={{ color: "#64748b" }}>IGST ({selectedPOForCEO.igst_pct || 18}%):</span>
+                      <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                        +₹{Number(selectedPOForCEO.igst_amount || selectedPOForCEO.tax_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  ) : selectedPOForCEO.tax_type === "EXEMPT" ? (
+                    <div>
+                      <span style={{ color: "#64748b" }}>GST:</span>
+                      <div style={{ fontWeight: 700, color: "#64748b", fontSize: 13 }}>Exempt (0%)</div>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <span style={{ color: "#64748b" }}>CGST (9%):</span>
+                        <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                          +₹{Number(selectedPOForCEO.cgst_amount || (Number(selectedPOForCEO.tax_amount || 0) / 2)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                      <div>
+                        <span style={{ color: "#64748b" }}>SGST (9%):</span>
+                        <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
+                          +₹{Number(selectedPOForCEO.sgst_amount || (Number(selectedPOForCEO.tax_amount || 0) / 2)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: "#047857" }}>
-                  ₹{Number(selectedPOForCEO.total_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ fontSize: 13, color: "#166534", fontWeight: 600 }}>
+                    Total Authorized Procurement Value (Incl. GST)
+                  </div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: "#047857" }}>
+                    ₹{Number(selectedPOForCEO.total_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4871,16 +5354,13 @@ export default function P2PConsole({
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {selectedPOForCEO.attachments.map((att) => {
-                    const fileUrl = att.url || `/api/p2p/attachments?id=${att.id}`;
                     const fileName = att.name || att.file_name || "Attachment";
                     const fileSize = att.size || att.file_size;
                     return (
-                      <a
+                      <button
                         key={att.id}
-                        href={fileUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={fileName}
+                        type="button"
+                        onClick={() => handleOpenAttachment(att)}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -4892,15 +5372,16 @@ export default function P2PConsole({
                           color: "#047857",
                           fontWeight: 700,
                           fontSize: 12,
-                          textDecoration: "none",
                           cursor: "pointer",
+                          textAlign: "left",
+                          width: "100%",
                         }}
                       >
                         <span style={{ fontSize: 16 }}>📄</span>
                         <span style={{ wordBreak: "break-all" }}>{fileName}</span>
                         {fileSize && <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>({Math.round(fileSize / 1024)} KB)</span>}
-                        <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>Download / Open ➔</span>
-                      </a>
+                        <span style={{ marginLeft: "auto", fontSize: 11, color: "#2563eb", fontWeight: 700, flexShrink: 0 }}>📊 Click to Open Table / Preview ➔</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -4977,6 +5458,546 @@ export default function P2PConsole({
           </div>
         </div>
       )}
+
+      {/* ================= MODAL: PR LINE ITEMS TABLE VIEWER ================= */}
+      {selectedPRForTableView && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 8,
+              padding: 24,
+              width: 950,
+              maxWidth: "96%",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.25)",
+              maxHeight: "92vh",
+              overflowY: "auto",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div>
+                <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#1e4e5c" }}>
+                  📊 Purchase Requisition Items: {selectedPRForTableView.pr_no}
+                </h2>
+                <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
+                  Full requisition line items, specifications, inventory stock, and attached files.
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedPRForTableView(null)}
+                style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* PR Header Summary */}
+            <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: 12, marginBottom: 14 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 1fr 1fr", gap: 10, fontSize: 12 }}>
+                <div>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Supplier / Vendor: </span>
+                  <strong>{selectedPRForTableView.vendor_name || selectedPRForTableView.default_vendor || "General Tooling"}</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Quotation #: </span>
+                  <strong>{selectedPRForTableView.quotation_no || "N/A"}</strong>
+                </div>
+                <div>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Raised By: </span>
+                  <span>{selectedPRForTableView.requested_by}</span>
+                </div>
+                <div>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Status: </span>
+                  <span className={`chip ${selectedPRForTableView.status === "APPROVED" ? "chip-avail" : selectedPRForTableView.status === "ORDERED" ? "chip-inuse" : selectedPRForTableView.status === "REJECTED" ? "chip-scrap" : "chip-wregr"}`}>
+                    {selectedPRForTableView.status}
+                  </span>
+                </div>
+              </div>
+              {selectedPRForTableView.reason && (
+                <div style={{ marginTop: 8, fontSize: 12, borderTop: "1px solid #dcfce7", paddingTop: 6 }}>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Requisition Reason / Component: </span>
+                  <span>{selectedPRForTableView.reason}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Line Items Table */}
+            <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden", marginBottom: 16 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
+                    <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
+                    <th style={{ padding: "8px 10px" }}>Tool ID &amp; Specs</th>
+                    <th style={{ padding: "8px 10px", width: "10%" }}>Category</th>
+                    <th style={{ padding: "8px 10px", width: "12%", textAlign: "center" }}>Req Qty</th>
+                    <th style={{ padding: "8px 10px", width: "16%", textAlign: "right" }}>Est. Price / Unit</th>
+                    <th style={{ padding: "8px 10px", width: "18%", textAlign: "right" }}>Line Total (₹)</th>
+                    <th style={{ padding: "8px 10px", width: "16%" }}>Notes / Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(selectedPRForTableView.items && selectedPRForTableView.items.length > 0
+                    ? selectedPRForTableView.items
+                    : [
+                        {
+                          tool_id: selectedPRForTableView.tool_id,
+                          tool_name: selectedPRForTableView.tool_name,
+                          qty: selectedPRForTableView.qty,
+                          uom: "PCS",
+                          unit_price: selectedPRForTableView.default_price || 0,
+                          total_price: (selectedPRForTableView.qty || 1) * (selectedPRForTableView.default_price || 0),
+                          notes: selectedPRForTableView.description || selectedPRForTableView.reason || "",
+                          category: "B",
+                        },
+                      ]
+                  ).map((it, idx) => (
+                    <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                      <td style={{ padding: "8px 10px", color: "var(--ink-soft)" }}>{idx + 1}</td>
+                      <td style={{ padding: "8px 10px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <strong style={{ color: "#1e4e5c" }}>{it.tool_id}</strong>
+                          {it.is_new_tool && (
+                            <span style={{ background: "#dbeafe", color: "#1e40af", padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 800 }}>
+                              ✨ NEW TOOL
+                            </span>
+                          )}
+                        </div>
+                        {it.tool_name && (
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                            {it.tool_name} {it.tool_type ? `· ${it.tool_type}` : ""}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: "8px 10px" }}>
+                        <span style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                          background: it.category === "A" ? "#fee2e2" : it.category === "B" ? "#fef3c7" : "#e0f2fe",
+                          color: it.category === "A" ? "#991b1b" : it.category === "B" ? "#92400e" : "#075985",
+                        }}>
+                          Cat {it.category || "B"}
+                        </span>
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 700 }}>
+                        {it.qty} {it.uom || "PCS"}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                        ₹{Number(it.unit_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      </td>
+                      <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e" }}>
+                        ₹{(Number(it.total_price) || (Number(it.qty) * Number(it.unit_price))).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      </td>
+                      <td style={{ padding: "8px 10px", fontSize: 11, color: "#475569" }}>
+                        {it.notes || "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Attached Documents in Table Modal */}
+            {selectedPRForTableView.attachments && selectedPRForTableView.attachments.length > 0 && (
+              <div style={{ marginBottom: 16, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 6, padding: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  📎 Attached Files ({selectedPRForTableView.attachments.length})
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {selectedPRForTableView.attachments.map((att) => (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => handleOpenAttachment(att)}
+                      style={{
+                        padding: "6px 12px",
+                        background: "#ffffff",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 6,
+                        color: "#047857",
+                        fontWeight: 700,
+                        fontSize: 12,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                      title="Click to view file as parsed table / preview"
+                    >
+                      <span>📊</span>
+                      <span>{att.name || att.file_name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setSelectedPRForTableView(null)}
+                style={{
+                  background: "#1e4e5c",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "8px 20px",
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                Close Table View
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: SPREADSHEET TABLE VIEWER ================= */}
+      {tablePreviewAttachment && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.65)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1100,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 8,
+              padding: 20,
+              width: 1100,
+              maxWidth: "98%",
+              boxShadow: "0 10px 35px rgba(0,0,0,0.3)",
+              maxHeight: "94vh",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, borderBottom: "1px solid #e2e8f0", paddingBottom: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontSize: 24 }}>📊</span>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#0f766e" }}>
+                    {tablePreviewAttachment.name || tablePreviewAttachment.file_name || "Spreadsheet Table Viewer"}
+                  </h3>
+                  <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                    In-browser interactive table preview · No file download required
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <a
+                  href={tablePreviewAttachment.url || `/api/p2p/attachments?id=${tablePreviewAttachment.id}`}
+                  download={tablePreviewAttachment.name || tablePreviewAttachment.file_name}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: "#0369a1",
+                    background: "#e0f2fe",
+                    border: "1px solid #bae6fd",
+                    borderRadius: 4,
+                    padding: "4px 10px",
+                    textDecoration: "none",
+                  }}
+                  title="Download file to computer"
+                >
+                  ⬇️ Download Original
+                </a>
+                <button
+                  onClick={() => {
+                    setTablePreviewAttachment(null);
+                    setTablePreviewData(null);
+                  }}
+                  style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "var(--ink-soft)" }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Sheets Tabs & Search Filter */}
+            {tablePreviewData && tablePreviewData.sheets && tablePreviewData.sheets.length > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                  {tablePreviewData.sheets.map((sheet, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveSheetIndex(idx)}
+                      style={{
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: activeSheetIndex === idx ? 800 : 600,
+                        background: activeSheetIndex === idx ? "#0f766e" : "#f1f5f9",
+                        color: activeSheetIndex === idx ? "#ffffff" : "#475569",
+                        border: "1px solid",
+                        borderColor: activeSheetIndex === idx ? "#0f766e" : "#cbd5e1",
+                        borderRadius: 4,
+                        cursor: "pointer",
+                      }}
+                    >
+                      📄 {sheet.name || `Sheet ${idx + 1}`} ({sheet.rows?.length || 0} rows)
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input
+                    type="text"
+                    placeholder="🔍 Filter rows..."
+                    value={tablePreviewFilter}
+                    onChange={(e) => setTablePreviewFilter(e.target.value)}
+                    style={{
+                      padding: "4px 8px",
+                      fontSize: 12,
+                      border: "1px solid #cbd5e1",
+                      borderRadius: 4,
+                      width: 180,
+                    }}
+                  />
+                  {tablePreviewFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setTablePreviewFilter("")}
+                      style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", fontSize: 12 }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Table Body Area */}
+            <div style={{ flex: 1, overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 6, minHeight: 280, maxHeight: "72vh" }}>
+              {tablePreviewLoading ? (
+                <div style={{ textAlign: "center", padding: 60, color: "#64748b" }}>
+                  <div style={{ fontSize: 24, marginBottom: 10 }}>⏳</div>
+                  <div style={{ fontWeight: 700 }}>Parsing spreadsheet into interactive table...</div>
+                </div>
+              ) : tablePreviewData && tablePreviewData.sheets && tablePreviewData.sheets[activeSheetIndex] ? (() => {
+                const sheet = tablePreviewData.sheets[activeSheetIndex];
+                const rawRows = sheet.rows || [];
+                const filteredRows = tablePreviewFilter.trim()
+                  ? rawRows.filter((r) =>
+                      r.some((cell: any) =>
+                        String(cell || "").toLowerCase().includes(tablePreviewFilter.trim().toLowerCase())
+                      )
+                    )
+                  : rawRows;
+
+                if (rawRows.length === 0) {
+                  return (
+                    <div style={{ textAlign: "center", padding: 40, color: "#64748b" }}>
+                      This sheet is empty.
+                    </div>
+                  );
+                }
+
+                const headerRow = rawRows[0] || [];
+                const dataRows = filteredRows.slice(1);
+
+                return (
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead style={{ position: "sticky", top: 0, background: "#f8fafc", zIndex: 2 }}>
+                      <tr style={{ borderBottom: "2px solid #cbd5e1" }}>
+                        <th style={{ padding: "8px 10px", width: 45, background: "#f1f5f9", textAlign: "center", color: "#64748b", borderRight: "1px solid #e2e8f0" }}>
+                          #
+                        </th>
+                        {headerRow.map((col: any, cIdx: number) => (
+                          <th
+                            key={cIdx}
+                            style={{
+                              padding: "8px 12px",
+                              textAlign: "left",
+                              fontWeight: 800,
+                              color: "#1e293b",
+                              borderRight: "1px solid #e2e8f0",
+                              background: "#f8fafc",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {col !== undefined && col !== null ? String(col) : `Col ${cIdx + 1}`}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dataRows.map((row: any[], rIdx: number) => (
+                        <tr
+                          key={rIdx}
+                          style={{
+                            borderBottom: "1px solid #f1f5f9",
+                            background: rIdx % 2 === 1 ? "#fafafa" : "#ffffff",
+                          }}
+                        >
+                          <td style={{ padding: "6px 10px", textAlign: "center", color: "#94a3b8", fontWeight: 600, borderRight: "1px solid #f1f5f9" }}>
+                            {rIdx + 1}
+                          </td>
+                          {headerRow.map((_: any, cIdx: number) => {
+                            const val = row[cIdx];
+                            return (
+                              <td
+                                key={cIdx}
+                                style={{
+                                  padding: "6px 12px",
+                                  borderRight: "1px solid #f1f5f9",
+                                  color: "#334155",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {val !== undefined && val !== null ? String(val) : ""}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })() : (
+                <div style={{ textAlign: "center", padding: 40, color: "#64748b" }}>
+                  No table data available.
+                </div>
+              )}
+            </div>
+
+            {/* Footer Summary */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, fontSize: 11, color: "#64748b" }}>
+              <div>
+                {tablePreviewData?.sheets?.[activeSheetIndex]?.rows?.length
+                  ? `Showing ${tablePreviewData.sheets[activeSheetIndex].rows.length} total row(s)`
+                  : ""}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTablePreviewAttachment(null);
+                  setTablePreviewData(null);
+                }}
+                style={{
+                  padding: "6px 14px",
+                  background: "#f1f5f9",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 4,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Close Viewer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: PDF & MEDIA INLINE PREVIEWER ================= */}
+      {mediaPreviewAttachment && (() => {
+        const fileUrl = mediaPreviewAttachment.url || `/api/p2p/attachments?id=${mediaPreviewAttachment.id}`;
+        const fileName = (mediaPreviewAttachment.name || mediaPreviewAttachment.file_name || "").toLowerCase();
+        const isPdf = fileName.endsWith(".pdf");
+
+        return (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0,0,0,0.75)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 1100,
+              padding: 16,
+            }}
+          >
+            <div
+              style={{
+                background: "#ffffff",
+                borderRadius: 8,
+                padding: 16,
+                width: 1000,
+                maxWidth: "98%",
+                maxHeight: "95vh",
+                display: "flex",
+                flexDirection: "column",
+                boxShadow: "0 10px 40px rgba(0,0,0,0.4)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, borderBottom: "1px solid #e2e8f0", paddingBottom: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 20 }}>{isPdf ? "📄" : "🖼️"}</span>
+                  <strong style={{ fontSize: 14, color: "#0f172a" }}>
+                    {mediaPreviewAttachment.name || mediaPreviewAttachment.file_name}
+                  </strong>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <a
+                    href={fileUrl}
+                    download={mediaPreviewAttachment.name || mediaPreviewAttachment.file_name}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#0369a1",
+                      background: "#e0f2fe",
+                      border: "1px solid #bae6fd",
+                      borderRadius: 4,
+                      padding: "4px 10px",
+                      textDecoration: "none",
+                    }}
+                  >
+                    ⬇️ Download
+                  </a>
+                  <button
+                    onClick={() => setMediaPreviewAttachment(null)}
+                    style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "var(--ink-soft)" }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ flex: 1, minHeight: 480, height: "78vh", overflow: "hidden", background: "#f8fafc", borderRadius: 4 }}>
+                {isPdf ? (
+                  <iframe
+                    src={fileUrl}
+                    style={{ width: "100%", height: "100%", border: "none" }}
+                    title={mediaPreviewAttachment.name || "PDF Document"}
+                  />
+                ) : (
+                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", overflow: "auto" }}>
+                    <img
+                      src={fileUrl}
+                      alt={mediaPreviewAttachment.name || "Preview Image"}
+                      style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ================= MODAL: RECORD ACCOUNTS PAYMENT ================= */}
       {showPaymentModal && selectedGrnForPayment && (

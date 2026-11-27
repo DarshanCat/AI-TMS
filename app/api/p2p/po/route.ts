@@ -23,6 +23,17 @@ export async function GET(req: Request) {
         po.qty,
         po.unit_price,
         po.total_price,
+        po.subtotal_amount,
+        po.discount_amount,
+        po.tax_type,
+        po.gst_rate,
+        po.cgst_pct,
+        po.cgst_amount,
+        po.sgst_pct,
+        po.sgst_amount,
+        po.igst_pct,
+        po.igst_amount,
+        po.tax_amount,
         po.vendor_name,
         po.vendor_code,
         po.vendor_rated_life,
@@ -69,7 +80,9 @@ export async function GET(req: Request) {
     if (pos.length > 0) {
       const poIds = pos.map((p: any) => p.id);
       const items = await query(
-        `SELECT poi.id, poi.po_id, poi.pr_id, poi.tool_id, poi.tool_name, poi.qty, poi.unit_price, poi.total_price, poi.vendor_rated_life, poi.life_uom, poi.notes,
+        `SELECT poi.id, poi.po_id, poi.pr_id, poi.tool_id, poi.tool_name, poi.qty, poi.unit_price, poi.total_price,
+                poi.uom, poi.list_price, poi.discount_pct, poi.discounted_price, poi.taxable_amount,
+                poi.vendor_rated_life, poi.life_uom, poi.notes,
                 poi.is_new_tool, poi.category, poi.tool_type, poi.brand,
                 pr.pr_no,
                 COALESCE(poi.tool_type, tm.type) AS tool_type_display,
@@ -95,6 +108,11 @@ export async function GET(req: Request) {
             tool_id: p.tool_id,
             tool_name: p.tool_name,
             qty: p.qty,
+            uom: p.life_uom || "PCS",
+            list_price: p.unit_price,
+            discount_pct: 0,
+            discounted_price: p.unit_price,
+            taxable_amount: p.total_price,
             unit_price: p.unit_price,
             total_price: p.total_price,
             vendor_rated_life: p.vendor_rated_life,
@@ -135,6 +153,9 @@ export async function POST(req: Request) {
     const description = String(body.description || "").trim();
     const attachments = Array.isArray(body.attachments) ? body.attachments : [];
 
+    const taxType = String(body.tax_type || "INTRA_CGST_SGST").toUpperCase();
+    const gstRate = body.gst_rate !== undefined ? Number(body.gst_rate) : 18;
+
     if (!vendorName) {
       return NextResponse.json({ error: "Vendor name is required." }, { status: 400 });
     }
@@ -148,6 +169,10 @@ export async function POST(req: Request) {
         pr_id: body.pr_id ? Number(body.pr_id) : null,
         tool_id: body.tool_id,
         qty: body.qty,
+        uom: body.uom || "PCS",
+        list_price: body.list_price || body.unit_price,
+        discount_pct: body.discount_pct || 0,
+        discounted_price: body.discounted_price || body.unit_price,
         unit_price: body.unit_price,
         vendor_rated_life: body.vendor_rated_life,
         life_uom: body.life_uom,
@@ -162,6 +187,11 @@ export async function POST(req: Request) {
       tool_id: string;
       tool_name: string;
       qty: number;
+      uom: string;
+      list_price: number;
+      discount_pct: number;
+      discounted_price: number;
+      taxable_amount: number;
       unit_price: number;
       total_price: number;
       vendor_rated_life: number;
@@ -173,7 +203,9 @@ export async function POST(req: Request) {
       brand?: string;
     }> = [];
 
-    let overallTotal = 0;
+    let overallGross = 0;
+    let overallDiscount = 0;
+    let overallTaxable = 0;
     let totalQty = 0;
     const prIdsToMarkOrdered: number[] = [];
 
@@ -182,14 +214,31 @@ export async function POST(req: Request) {
       let linePrId = it.pr_id ? Number(it.pr_id) : null;
       let lineToolId = String(it.tool_id || "").trim();
       let lineQty = Number(it.qty);
-      const lineUnitPrice = Number(it.unit_price || 0);
+      const lineUom = String(it.uom || "PCS").trim().toUpperCase();
+      
+      // Commercials: List price, discount, discounted price
+      let rawListPrice = Number(it.list_price || it.unit_price || 0);
+      let lineDiscountPct = Number(it.discount_pct || 0);
+      if (lineDiscountPct < 0) lineDiscountPct = 0;
+      if (lineDiscountPct > 100) lineDiscountPct = 100;
+      
+      let lineDiscountedPrice = it.discounted_price !== undefined 
+        ? Number(it.discounted_price) 
+        : Number((rawListPrice * (1 - lineDiscountPct / 100)).toFixed(2));
+      
+      if (lineDiscountedPrice <= 0 && rawListPrice > 0) {
+        lineDiscountedPrice = Number((rawListPrice * (1 - lineDiscountPct / 100)).toFixed(2));
+      }
+
+      const lineUnitPrice = lineDiscountedPrice > 0 ? lineDiscountedPrice : rawListPrice;
       const lineRatedLife = Number(it.vendor_rated_life || 0);
       const lineLifeUom = String(it.life_uom || "Meters").trim();
       const lineNotes = String(it.notes || "").trim();
 
-      if (lineUnitPrice <= 0) {
+      if (rawListPrice <= 0 && lineUnitPrice <= 0) {
         return NextResponse.json({ error: `Line ${i + 1}: Unit price must be greater than zero.` }, { status: 400 });
       }
+      if (rawListPrice <= 0) rawListPrice = lineUnitPrice;
 
       let linePrNo: string | undefined;
       if (linePrId) {
@@ -261,8 +310,13 @@ export async function POST(req: Request) {
         };
       }
 
-      const lineTotal = Number((lineQty * lineUnitPrice).toFixed(2));
-      overallTotal += lineTotal;
+      const lineGross = Number((lineQty * rawListPrice).toFixed(2));
+      const lineTaxable = Number((lineQty * lineUnitPrice).toFixed(2));
+      const lineDiscAmount = Number((lineGross - lineTaxable).toFixed(2));
+
+      overallGross += lineGross;
+      overallDiscount += lineDiscAmount;
+      overallTaxable += lineTaxable;
       totalQty += lineQty;
 
       processedItems.push({
@@ -271,8 +325,13 @@ export async function POST(req: Request) {
         tool_id: lineToolId,
         tool_name: String(it.tool_name || masterTool.name).trim(),
         qty: lineQty,
+        uom: lineUom,
+        list_price: rawListPrice,
+        discount_pct: lineDiscountPct,
+        discounted_price: lineUnitPrice,
+        taxable_amount: lineTaxable,
         unit_price: lineUnitPrice,
-        total_price: lineTotal,
+        total_price: lineTaxable,
         vendor_rated_life: lineRatedLife,
         life_uom: lineLifeUom,
         notes: lineNotes,
@@ -282,6 +341,33 @@ export async function POST(req: Request) {
         brand: it.brand || "",
       });
     }
+
+    // Calculate Taxes based on taxType & gstRate
+    let cgstPct = 0;
+    let cgstAmount = 0;
+    let sgstPct = 0;
+    let sgstAmount = 0;
+    let igstPct = 0;
+    let igstAmount = 0;
+    let taxAmount = 0;
+
+    if (taxType === "INTER_IGST") {
+      igstPct = gstRate;
+      igstAmount = Number(((overallTaxable * igstPct) / 100).toFixed(2));
+      taxAmount = igstAmount;
+    } else if (taxType === "EXEMPT" || gstRate === 0) {
+      // 0 tax
+      taxAmount = 0;
+    } else {
+      // Default: INTRA_CGST_SGST
+      cgstPct = Number((gstRate / 2).toFixed(2));
+      sgstPct = Number((gstRate / 2).toFixed(2));
+      cgstAmount = Number(((overallTaxable * cgstPct) / 100).toFixed(2));
+      sgstAmount = Number(((overallTaxable * sgstPct) / 100).toFixed(2));
+      taxAmount = Number((cgstAmount + sgstAmount).toFixed(2));
+    }
+
+    const finalTotalPrice = Number((overallTaxable + taxAmount).toFixed(2));
 
     // Auto-generate PO Number: PO-YYYYMMDD-XXXX
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -294,16 +380,24 @@ export async function POST(req: Request) {
 
     const primaryItem = processedItems[0];
     const createdBy = user.name || user.email;
-    const finalTotalPrice = Number(overallTotal.toFixed(2));
 
     // Accounts creates PO in 'PENDING_CEO_APPROVAL' status for CEO & MD sign-off
     const inserted = await queryOne(
       `INSERT INTO p2p_po (
         po_no, pr_id, tool_id, qty, unit_price, total_price,
+        subtotal_amount, discount_amount, tax_type, gst_rate,
+        cgst_pct, cgst_amount, sgst_pct, sgst_amount, igst_pct, igst_amount, tax_amount,
         vendor_name, vendor_code, vendor_rated_life, life_uom,
         delivery_terms, expected_delivery, description, attachments,
         status, placed_by, placed_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'PENDING_CEO_APPROVAL', $15, NOW())
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6,
+        $7, $8, $9, $10,
+        $11, $12, $13, $14, $15, $16, $17,
+        $18, $19, $20, $21,
+        $22, $23, $24, $25,
+        'PENDING_CEO_APPROVAL', $26, NOW()
+      )
       RETURNING *`,
       [
         poNo,
@@ -312,6 +406,17 @@ export async function POST(req: Request) {
         totalQty,
         primaryItem.unit_price,
         finalTotalPrice,
+        Number(overallGross.toFixed(2)),
+        Number(overallDiscount.toFixed(2)),
+        taxType,
+        gstRate,
+        cgstPct,
+        cgstAmount,
+        sgstPct,
+        sgstAmount,
+        igstPct,
+        igstAmount,
+        taxAmount,
         vendorName,
         vendorCode,
         primaryItem.vendor_rated_life,
@@ -330,15 +435,21 @@ export async function POST(req: Request) {
     for (const item of processedItems) {
       await query(
         `INSERT INTO p2p_po_items (
-          po_id, pr_id, tool_id, tool_name, qty, unit_price, total_price, vendor_rated_life, life_uom, notes,
+          po_id, pr_id, tool_id, tool_name, qty, uom, list_price, discount_pct, discounted_price, taxable_amount,
+          unit_price, total_price, vendor_rated_life, life_uom, notes,
           is_new_tool, category, tool_type, brand
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
         [
           poId,
           item.pr_id,
           item.tool_id,
           item.tool_name,
           item.qty,
+          item.uom,
+          item.list_price,
+          item.discount_pct,
+          item.discounted_price,
+          item.taxable_amount,
           item.unit_price,
           item.total_price,
           item.vendor_rated_life,
@@ -547,30 +658,66 @@ export async function PATCH(req: Request) {
       const rawItems = Array.isArray(body.items) && body.items.length > 0 ? body.items : null;
       let totalQty = po.qty;
       let totalPrice = po.total_price;
+      let subtotalAmount = po.subtotal_amount || po.total_price;
+      let discountAmount = po.discount_amount || 0;
+      let taxType = body.tax_type !== undefined ? String(body.tax_type).toUpperCase() : (po.tax_type || "INTRA_CGST_SGST");
+      let gstRate = body.gst_rate !== undefined ? Number(body.gst_rate) : (po.gst_rate !== null ? Number(po.gst_rate) : 18);
+      let cgstPct = 0;
+      let cgstAmount = 0;
+      let sgstPct = 0;
+      let sgstAmount = 0;
+      let igstPct = 0;
+      let igstAmount = 0;
+      let taxAmount = 0;
 
       if (rawItems) {
         totalQty = 0;
-        totalPrice = 0;
+        let overallGross = 0;
+        let overallDiscount = 0;
+        let overallTaxable = 0;
+
         // Update line items
         for (const item of rawItems) {
           const itemQty = Number(item.qty) || 1;
-          const itemUnitPrice = Number(item.unit_price) || 0;
-          const itemTotal = Number((itemQty * itemUnitPrice).toFixed(2));
+          const rawListPrice = Number(item.list_price || item.unit_price || 0);
+          const itemDiscountPct = Number(item.discount_pct || 0);
+          let itemDiscountedPrice = item.discounted_price !== undefined 
+            ? Number(item.discounted_price) 
+            : Number((rawListPrice * (1 - itemDiscountPct / 100)).toFixed(2));
+          
+          if (itemDiscountedPrice <= 0 && rawListPrice > 0) {
+            itemDiscountedPrice = Number((rawListPrice * (1 - itemDiscountPct / 100)).toFixed(2));
+          }
+
+          const itemUnitPrice = itemDiscountedPrice > 0 ? itemDiscountedPrice : rawListPrice;
+          const itemGross = Number((itemQty * rawListPrice).toFixed(2));
+          const itemTaxable = Number((itemQty * itemUnitPrice).toFixed(2));
+          const itemDisc = Number((itemGross - itemTaxable).toFixed(2));
+          const itemUom = String(item.uom || "PCS").trim().toUpperCase();
+
           totalQty += itemQty;
-          totalPrice += itemTotal;
+          overallGross += itemGross;
+          overallDiscount += itemDisc;
+          overallTaxable += itemTaxable;
 
           if (item.id) {
             await query(
               `UPDATE p2p_po_items
-               SET qty = $1, unit_price = $2, total_price = $3, 
-                   vendor_rated_life = COALESCE($4, vendor_rated_life),
-                   notes = COALESCE($5, notes),
-                   delivery_terms = COALESCE($6, delivery_terms)
-               WHERE id = $7 AND po_id = $8`,
+               SET qty = $1, uom = $2, list_price = $3, discount_pct = $4, discounted_price = $5, taxable_amount = $6,
+                   unit_price = $7, total_price = $8, 
+                   vendor_rated_life = COALESCE($9, vendor_rated_life),
+                   notes = COALESCE($10, notes),
+                   delivery_terms = COALESCE($11, delivery_terms)
+               WHERE id = $12 AND po_id = $13`,
               [
                 itemQty,
+                itemUom,
+                rawListPrice,
+                itemDiscountPct,
+                itemDiscountedPrice,
+                itemTaxable,
                 itemUnitPrice,
-                itemTotal,
+                itemTaxable,
                 item.vendor_rated_life ? Number(item.vendor_rated_life) : null,
                 item.notes ? String(item.notes).trim() : null,
                 item.delivery_terms ? String(item.delivery_terms).trim() : null,
@@ -580,6 +727,25 @@ export async function PATCH(req: Request) {
             );
           }
         }
+
+        subtotalAmount = Number(overallGross.toFixed(2));
+        discountAmount = Number(overallDiscount.toFixed(2));
+
+        if (taxType === "INTER_IGST") {
+          igstPct = gstRate;
+          igstAmount = Number(((overallTaxable * igstPct) / 100).toFixed(2));
+          taxAmount = igstAmount;
+        } else if (taxType === "EXEMPT" || gstRate === 0) {
+          taxAmount = 0;
+        } else {
+          cgstPct = Number((gstRate / 2).toFixed(2));
+          sgstPct = Number((gstRate / 2).toFixed(2));
+          cgstAmount = Number(((overallTaxable * cgstPct) / 100).toFixed(2));
+          sgstAmount = Number(((overallTaxable * sgstPct) / 100).toFixed(2));
+          taxAmount = Number((cgstAmount + sgstAmount).toFixed(2));
+        }
+
+        totalPrice = Number((overallTaxable + taxAmount).toFixed(2));
       }
 
       const deliveryTerms = body.delivery_terms !== undefined ? String(body.delivery_terms).trim() : po.delivery_terms;
@@ -593,16 +759,46 @@ export async function PATCH(req: Request) {
          SET status = 'PENDING_CEO_APPROVAL',
              qty = $1,
              total_price = $2,
-             delivery_terms = $3,
-             expected_delivery = $4,
-             description = $5,
+             subtotal_amount = $3,
+             discount_amount = $4,
+             tax_type = $5,
+             gst_rate = $6,
+             cgst_pct = $7,
+             cgst_amount = $8,
+             sgst_pct = $9,
+             sgst_amount = $10,
+             igst_pct = $11,
+             igst_amount = $12,
+             tax_amount = $13,
+             delivery_terms = $14,
+             expected_delivery = $15,
+             description = $16,
              ceo_approved_by = NULL,
              ceo_approved_at = NULL,
-             ceo_remarks = $6,
+             ceo_remarks = $17,
              updated_at = NOW()
-         WHERE id = $7
+         WHERE id = $18
          RETURNING *`,
-        [totalQty, totalPrice, deliveryTerms, expectedDelivery, description, updatedRemarks, id]
+        [
+          totalQty,
+          totalPrice,
+          subtotalAmount,
+          discountAmount,
+          taxType,
+          gstRate,
+          cgstPct,
+          cgstAmount,
+          sgstPct,
+          sgstAmount,
+          igstPct,
+          igstAmount,
+          taxAmount,
+          deliveryTerms,
+          expectedDelivery,
+          description,
+          updatedRemarks,
+          id
+        ]
       );
 
       // Re-queue PO_SUBMITTED_FOR_APPROVAL notification event for CEO & MD

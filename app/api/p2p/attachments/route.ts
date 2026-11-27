@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
+import * as XLSX from "xlsx";
 
 // GET /api/p2p/attachments - Download/view file or list attachments for an entity
 export async function GET(req: Request) {
@@ -30,6 +31,27 @@ export async function GET(req: Request) {
         base64Content = base64Content.split(",")[1];
       }
       const buffer = Buffer.from(base64Content, "base64");
+
+      // Optional: Parse Excel / CSV into structured table data for in-browser table view
+      const parseMode = searchParams.get("parse");
+      if (parseMode === "table") {
+        try {
+          const workbook = XLSX.read(buffer, { type: "buffer" });
+          const sheets = workbook.SheetNames.map((name) => {
+            const sheet = workbook.Sheets[name];
+            const data: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+            return { name, rows: data };
+          });
+          return NextResponse.json({
+            id: attachment.id,
+            file_name: attachment.file_name,
+            file_type: attachment.file_type,
+            sheets,
+          });
+        } catch (excelErr: any) {
+          return NextResponse.json({ error: "Failed to parse file into table: " + excelErr.message }, { status: 400 });
+        }
+      }
 
       const mimeType = attachment.file_type || "application/octet-stream";
       const safeFilename = encodeURIComponent(attachment.file_name);
