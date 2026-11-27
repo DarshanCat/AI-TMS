@@ -11,7 +11,7 @@ export function getPool(): pg.Pool {
     if (isCloudRun) {
       pool = new Pool({
         user: (process.env.PGUSER || "postgres").trim(),
-        password: process.env.PGPASSWORD?.trim(),
+        password: (process.env.PGPASSWORD || "ZdLh4BmHtp9CjG4n78Ecxvks").trim(),
         database: dbName.trim(),
         host: `/cloudsql/${process.env.CLOUD_SQL_CONNECTION_NAME}`,
         max: 10,
