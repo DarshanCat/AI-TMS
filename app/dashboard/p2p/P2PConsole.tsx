@@ -382,6 +382,11 @@ export default function P2PConsole({
   const [qas, setQas] = useState<QAItem[]>([]);
   const [engravings, setEngravings] = useState<EngravingItem[]>([]);
 
+  // PR Table Filter, Search & Expansion States
+  const [prStatusTab, setPrStatusTab] = useState<"ALL" | "PENDING_APPROVAL" | "APPROVED" | "ORDERED" | "REJECTED">("ALL");
+  const [prSearchQuery, setPrSearchQuery] = useState("");
+  const [expandedPRId, setExpandedPRId] = useState<number | null>(null);
+
   // Modals visibility
   const [showPRModal, setShowPRModal] = useState(false);
   const [showPOModal, setShowPOModal] = useState(false);
@@ -2242,7 +2247,25 @@ export default function P2PConsole({
       {activeTab === "PR" && (
         <div className="panel">
           <div className="panel-head">
-            <span>Purchase Requisitions (PR) Register ({prs.length})</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontWeight: 800, color: "#0f172a", fontSize: 15 }}>
+                Purchase Requisitions (PR) Register
+              </span>
+              <span
+                style={{
+                  background: "#f1f5f9",
+                  color: "#475569",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 12,
+                  padding: "1px 8px",
+                  fontSize: 11,
+                  fontWeight: 700,
+                }}
+              >
+                {prs.length} Total
+              </span>
+            </div>
+
             {canRaisePR && (
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {hasSavedPRDraft && (
@@ -2275,7 +2298,7 @@ export default function P2PConsole({
                     setShowPRModal(true);
                   }}
                   className="btn"
-                  style={{ fontSize: 12, padding: "5px 12px" }}
+                  style={{ fontSize: 12, padding: "6px 14px", fontWeight: 700 }}
                 >
                   + Raise New PR
                 </button>
@@ -2283,58 +2306,159 @@ export default function P2PConsole({
             )}
           </div>
 
+          {/* ================= MODERN PR FILTER BAR & SEARCH ================= */}
+          <div
+            style={{
+              padding: "10px 16px",
+              background: "#ffffff",
+              borderBottom: "1px solid #e2e8f0",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            {/* Status Filter Tabs */}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                { id: "ALL", label: "All Requisitions", count: prs.length },
+                { id: "PENDING_APPROVAL", label: "⏳ Pending Review", count: prs.filter(p => p.status === "PENDING_APPROVAL").length },
+                { id: "APPROVED", label: "✅ Approved", count: prs.filter(p => p.status === "APPROVED").length },
+                { id: "ORDERED", label: "🛒 PO Created", count: prs.filter(p => p.status === "ORDERED").length },
+                { id: "REJECTED", label: "❌ Rejected", count: prs.filter(p => p.status === "REJECTED").length },
+              ].map((tab) => {
+                const isActive = prStatusTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPrStatusTab(tab.id as any)}
+                    style={{
+                      padding: "5px 11px",
+                      fontSize: 11,
+                      fontWeight: isActive ? 800 : 600,
+                      background: isActive ? "#0f766e" : "#f8fafc",
+                      color: isActive ? "#ffffff" : "#475569",
+                      border: `1px solid ${isActive ? "#0f766e" : "#cbd5e1"}`,
+                      borderRadius: 20,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      style={{
+                        background: isActive ? "rgba(255,255,255,0.25)" : "#e2e8f0",
+                        color: isActive ? "#ffffff" : "#334155",
+                        borderRadius: 10,
+                        padding: "0 6px",
+                        fontSize: 10,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Quick Search Input */}
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="text"
+                placeholder="🔍 Search PR #, Tool, Vendor..."
+                value={prSearchQuery}
+                onChange={(e) => setPrSearchQuery(e.target.value)}
+                style={{
+                  padding: "5px 10px",
+                  fontSize: 12,
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  width: 230,
+                  outline: "none",
+                }}
+              />
+              {prSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPrSearchQuery("")}
+                  style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", fontSize: 12 }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
           <div style={{ overflowX: "auto" }}>
-            <table className="tbl">
+            <table className="tbl" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
-                <tr>
-                  <th>PR #</th>
-                  <th>Supplier / Vendor &amp; Quote</th>
-                  <th>Tools Requested</th>
-                  <th className="num">Total Qty</th>
-                  <th className="num">Est. Value (₹)</th>
-                  <th>Priority</th>
-                  <th>Raised By</th>
-                  <th>Status &amp; Approver</th>
-                  <th className="right">Action</th>
+                <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                  <th style={{ padding: "10px 12px", width: "14%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    PR # &amp; Date
+                  </th>
+                  <th style={{ padding: "10px 12px", width: "18%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Supplier &amp; Quote
+                  </th>
+                  <th style={{ padding: "10px 12px", width: "26%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Tools Requested
+                  </th>
+                  <th className="num" style={{ padding: "10px 10px", width: "8%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Qty
+                  </th>
+                  <th className="num" style={{ padding: "10px 12px", width: "12%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Est. Value (₹)
+                  </th>
+                  <th style={{ padding: "10px 10px", width: "9%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Priority
+                  </th>
+                  <th style={{ padding: "10px 10px", width: "13%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Status &amp; Approver
+                  </th>
+                  <th className="right" style={{ padding: "10px 12px", width: "12%", fontSize: 11, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {prs.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} style={{ textAlign: "center", padding: 36, color: "var(--ink-soft)" }}>
-                      <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>No purchase requisitions raised yet.</div>
-                      <div style={{ fontSize: 13, marginBottom: 16 }}>Click below to raise your first requisition for any registered tool in the master.</div>
-                      <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
-                        {hasSavedPRDraft && (
-                          <button
-                            onClick={() => {
-                              restorePRDraft();
-                              setShowPRModal(true);
-                            }}
-                            className="btn"
-                            style={{ background: "#f59e0b", borderColor: "#d97706", color: "#fff" }}
-                          >
-                            📝 Resume PR Draft {prDraftSavedAt ? `(${prDraftSavedAt})` : ""}
-                          </button>
-                        )}
-                        <button
-                          onClick={() => {
-                            if (hasSavedPRDraft) {
-                              restorePRDraft();
-                            } else {
-                              resetPRForm();
-                            }
-                            setShowPRModal(true);
-                          }}
-                          className="btn"
-                        >
-                          + Raise New PR
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  prs.map((pr) => {
+                {(() => {
+                  const filteredList = prs.filter((pr) => {
+                    if (prStatusTab !== "ALL" && pr.status !== prStatusTab) return false;
+                    if (!prSearchQuery.trim()) return true;
+                    const q = prSearchQuery.toLowerCase();
+                    const matchPrNo = (pr.pr_no || "").toLowerCase().includes(q);
+                    const matchVendor = (pr.vendor_name || "").toLowerCase().includes(q);
+                    const matchQuote = (pr.quotation_no || "").toLowerCase().includes(q);
+                    const matchReq = (pr.requested_by || "").toLowerCase().includes(q);
+                    const matchTool = (pr.tool_id || "").toLowerCase().includes(q) || (pr.tool_name || "").toLowerCase().includes(q);
+                    const matchItemTool = pr.items?.some(it => (it.tool_id || "").toLowerCase().includes(q) || (it.tool_name || "").toLowerCase().includes(q));
+                    return matchPrNo || matchVendor || matchQuote || matchReq || matchTool || matchItemTool;
+                  });
+
+                  if (filteredList.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={8} style={{ textAlign: "center", padding: 40, color: "var(--ink-soft)" }}>
+                          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
+                            {prSearchQuery || prStatusTab !== "ALL" ? "No requisitions match your filter." : "No purchase requisitions raised yet."}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#64748b" }}>
+                            {prSearchQuery || prStatusTab !== "ALL"
+                              ? "Try clearing your search query or selecting 'All Requisitions'."
+                              : "Click '+ Raise New PR' to raise your first requisition."}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  return filteredList.map((pr) => {
+                    const isExpanded = expandedPRId === pr.id;
                     const totalQty = pr.items && pr.items.length > 1
                       ? pr.items.reduce((s, it) => s + (Number(it.qty) || 0), 0)
                       : pr.qty;
@@ -2343,281 +2467,456 @@ export default function P2PConsole({
                       (pr.items?.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unit_price) || 0), 0)) ||
                       (pr.qty * (pr.default_price || 0))
                     );
+                    const itemsCount = pr.items?.length || 1;
+                    const primaryTool = pr.items?.[0]?.tool_id || pr.tool_id;
+                    const primaryToolName = pr.items?.[0]?.tool_name || pr.tool_name || primaryTool;
+                    const hasNewTool = pr.items?.some(it => it.is_new_tool);
 
                     return (
-                      <tr key={pr.id}>
-                        <td className="id" style={{ fontWeight: 700, color: "#1e4e5c" }}>{pr.pr_no}</td>
-                        <td>
-                          <div style={{ fontWeight: 700, color: "#0f172a" }}>
-                            {pr.vendor_name || pr.default_vendor || "General Tooling"}
-                          </div>
-                          {pr.quotation_no ? (
-                            <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 2 }}>
-                              Quote: <strong>{pr.quotation_no}</strong>
-                              {pr.quotation_date ? ` (${new Date(pr.quotation_date).toLocaleDateString()})` : ""}
+                      <React.Fragment key={pr.id}>
+                        <tr
+                          style={{
+                            borderBottom: isExpanded ? "none" : "1px solid #e2e8f0",
+                            background: isExpanded ? "#f8fafc" : undefined,
+                            transition: "background 0.15s ease",
+                          }}
+                        >
+                          {/* Col 1: PR Number & Metadata */}
+                          <td style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <span
+                                style={{
+                                  fontFamily: "var(--mono)",
+                                  fontWeight: 800,
+                                  color: "#0f766e",
+                                  background: "#f0fdfa",
+                                  border: "1px solid #ccfbf1",
+                                  padding: "2px 7px",
+                                  borderRadius: 4,
+                                  fontSize: 12,
+                                }}
+                              >
+                                {pr.pr_no}
+                              </span>
                             </div>
-                          ) : (
-                            <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 2 }}>
-                              No Quotation #
+                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
+                              <span>{new Date(pr.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}</span>
+                              <span style={{ margin: "0 4px" }}>·</span>
+                              <span style={{ fontWeight: 600, color: "#334155" }}>{pr.requested_by}</span>
                             </div>
-                          )}
-                        </td>
-                        <td>
-                          {pr.items && pr.items.length > 1 ? (
+                          </td>
+
+                          {/* Col 2: Vendor & Quotation */}
+                          <td style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
+                            <div style={{ fontWeight: 700, color: "#0f172a", fontSize: 13 }}>
+                              {pr.vendor_name || pr.default_vendor || "General Tooling"}
+                            </div>
+                            {pr.quotation_no ? (
+                              <div style={{ fontSize: 11, color: "#475569", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
+                                <span style={{ color: "#0369a1", fontWeight: 700 }}>Quote:</span>
+                                <strong style={{ color: "#0f172a" }}>{pr.quotation_no}</strong>
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>No Quotation #</div>
+                            )}
+                          </td>
+
+                          {/* Col 3: Tools Requested Scope (Clean & Scannable!) */}
+                          <td style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span style={{ fontWeight: 700, color: "#1e293b", fontSize: 13 }}>
+                                {primaryTool}
+                              </span>
+                              {hasNewTool && (
+                                <span style={{ background: "#dbeafe", color: "#1e40af", padding: "1px 5px", borderRadius: 3, fontSize: 9, fontWeight: 700 }}>
+                                  ✨ New
+                                </span>
+                              )}
+                              {itemsCount > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPRForTableView(pr)}
+                                  style={{
+                                    background: "#e0f2fe",
+                                    color: "#0369a1",
+                                    border: "1px solid #bae6fd",
+                                    padding: "1px 6px",
+                                    borderRadius: 4,
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                  title="Click to view full line items as interactive table"
+                                >
+                                  +{itemsCount - 1} more items ➔
+                                </button>
+                              )}
+                            </div>
+
+                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                              {primaryToolName !== primaryTool && <span>{primaryToolName} · </span>}
+                              <span>{pr.items?.[0] ? `${pr.items[0].qty} ${pr.items[0].uom || "pcs"} @ ₹${Number(pr.items[0].unit_price || 0).toLocaleString("en-IN")}` : `${pr.qty} pcs`}</span>
+                            </div>
+
+                            {/* Clean Attachments Bar */}
+                            {pr.attachments && pr.attachments.length > 0 && (
+                              <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 5 }}>
+                                {pr.attachments.map((att) => {
+                                  const fName = att.name || att.file_name || "Attachment";
+                                  return (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() => handleOpenAttachment(att)}
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        color: "#047857",
+                                        background: "#dcfce7",
+                                        border: "1px solid #86efac",
+                                        borderRadius: 4,
+                                        padding: "2px 6px",
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 3,
+                                      }}
+                                      title={`Click to open ${fName} directly as table / viewer`}
+                                    >
+                                      📎 {fName.length > 22 ? fName.slice(0, 20) + "..." : fName}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Col 4: Total Qty */}
+                          <td className="num" style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10, fontWeight: 700, fontSize: 13, color: "#0f172a" }}>
+                            <div>{totalQty} <span style={{ fontSize: 11, color: "#64748b", fontWeight: 500 }}>pcs</span></div>
+                            {itemsCount > 1 && (
+                              <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500 }}>across {itemsCount} lines</div>
+                            )}
+                          </td>
+
+                          {/* Col 5: Estimated Value */}
+                          <td className="num" style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10, fontWeight: 700, fontSize: 13, color: "#0f766e", fontFamily: "var(--mono)" }}>
+                            ₹{estValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+
+                          {/* Col 6: Priority */}
+                          <td style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                padding: "2px 8px",
+                                borderRadius: 12,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: pr.priority === "Urgent" ? "#fee2e2" : pr.priority === "High" ? "#fef3c7" : "#f1f5f9",
+                                color: pr.priority === "Urgent" ? "#991b1b" : pr.priority === "High" ? "#92400e" : "#475569",
+                                border: `1px solid ${pr.priority === "Urgent" ? "#fecaca" : pr.priority === "High" ? "#fde68a" : "#e2e8f0"}`,
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              <span style={{ fontSize: 8 }}>●</span> {pr.priority}
+                            </span>
+                          </td>
+
+                          {/* Col 7: Status & Approver */}
+                          <td style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
                             <div>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedPRForTableView(pr)}
+                              <span
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
                                   gap: 4,
-                                  background: "#e0f2fe",
-                                  color: "#0369a1",
-                                  border: "1px solid #bae6fd",
-                                  borderRadius: 4,
-                                  padding: "3px 8px",
+                                  padding: "2px 8px",
+                                  borderRadius: 12,
                                   fontSize: 11,
                                   fontWeight: 700,
-                                  cursor: "pointer",
-                                  marginBottom: 4,
+                                  background:
+                                    pr.status === "APPROVED"
+                                      ? "#dcfce7"
+                                      : pr.status === "ORDERED"
+                                      ? "#f3e8ff"
+                                      : pr.status === "REJECTED"
+                                      ? "#fee2e2"
+                                      : "#fef3c7",
+                                  color:
+                                    pr.status === "APPROVED"
+                                      ? "#15803d"
+                                      : pr.status === "ORDERED"
+                                      ? "#6b21a8"
+                                      : pr.status === "REJECTED"
+                                      ? "#b91c1c"
+                                      : "#b45309",
+                                  border: `1px solid ${
+                                    pr.status === "APPROVED"
+                                      ? "#bbf7d0"
+                                      : pr.status === "ORDERED"
+                                      ? "#e9d5ff"
+                                      : pr.status === "REJECTED"
+                                      ? "#fecaca"
+                                      : "#fde68a"
+                                  }`,
+                                  whiteSpace: "nowrap",
                                 }}
-                                title="Click to view full requisition line items as interactive table"
                               >
-                                📊 View Items Table ({pr.items.length})
-                              </button>
-                              <div style={{ fontSize: 11, color: "#334155", lineHeight: 1.35 }}>
-                                {pr.items.slice(0, 3).map((it, idx) => (
-                                  <div key={idx} style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                    • <strong style={{ color: "#1e4e5c" }}>{it.tool_id}</strong>
-                                    {it.is_new_tool && (
-                                      <span style={{ background: "#dbeafe", color: "#1e40af", padding: "0 4px", borderRadius: 3, fontSize: 9, fontWeight: 700 }}>
-                                        New
-                                      </span>
-                                    )}
-                                    ({it.qty} {it.uom || "pcs"} @ ₹{Number(it.unit_price).toLocaleString("en-IN")})
-                                  </div>
-                                ))}
-                                {pr.items.length > 3 && (
-                                  <div style={{ fontSize: 10, color: "var(--ink-soft)" }}>+ {pr.items.length - 3} more tools...</div>
-                                )}
-                              </div>
+                                {pr.status === "PENDING_APPROVAL" ? "⏳ Pending Review" : pr.status === "APPROVED" ? "✅ Approved" : pr.status === "ORDERED" ? "🛒 PO Created" : "❌ Rejected"}
+                              </span>
                             </div>
-                          ) : (
-                            <div>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ fontWeight: 600 }}>{pr.tool_name || pr.tool_id}</span>
-                                {pr.items?.[0]?.is_new_tool && (
-                                  <span style={{ background: "#dbeafe", color: "#1e40af", padding: "1px 5px", borderRadius: 3, fontSize: 9, fontWeight: 700 }}>
-                                    ✨ New Tool
-                                  </span>
-                                )}
+                            {pr.approved_by && (
+                              <div style={{ fontSize: 10, color: "#64748b", marginTop: 3 }}>
+                                Approved by: <strong>{pr.approved_by}</strong>
                               </div>
-                              <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                                <strong style={{ color: "#1e4e5c" }}>{pr.tool_id}</strong> {pr.tool_type ? `· ${pr.tool_type}` : ""}
-                                {pr.current_avail !== undefined ? ` · Store Avail: ${pr.current_avail}` : ""}
-                              </div>
+                            )}
+                          </td>
+
+                          {/* Col 8: Actions */}
+                          <td className="right" style={{ verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>
+                            <div style={{ display: "flex", gap: 5, justifyContent: "flex-end", alignItems: "center" }}>
+                              {/* Quick Details Toggle */}
                               <button
                                 type="button"
-                                onClick={() => setSelectedPRForTableView(pr)}
+                                onClick={() => setExpandedPRId(isExpanded ? null : pr.id)}
                                 style={{
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                  background: "#f1f5f9",
-                                  color: "#334155",
+                                  background: isExpanded ? "#e2e8f0" : "#ffffff",
                                   border: "1px solid #cbd5e1",
                                   borderRadius: 4,
-                                  padding: "2px 6px",
-                                  fontSize: 10,
+                                  padding: "4px 8px",
+                                  fontSize: 11,
                                   fontWeight: 600,
                                   cursor: "pointer",
-                                  marginTop: 4,
+                                  color: "#334155",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 3,
                                 }}
-                                title="Click to view full specs & inventory table"
+                                title="Expand full breakdown and engineering notes"
                               >
-                                📊 View Item Table
+                                {isExpanded ? "▲ Hide" : "▼ Details"}
                               </button>
-                            </div>
-                          )}
 
-                          {pr.reason && (
-                            <div style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>
-                              <span style={{ fontWeight: 600 }}>Reason:</span> {pr.reason}
-                            </div>
-                          )}
-                          {pr.description && (
-                            <div style={{ fontSize: 11, color: "#1e4e5c", marginTop: 2, background: "#f8fafc", border: "1px solid #e2e8f0", padding: "2px 6px", borderRadius: 4, display: "inline-block" }}>
-                              📝 {pr.description.length > 55 ? pr.description.slice(0, 55) + "..." : pr.description}
-                            </div>
-                          )}
-                          {pr.attachments && pr.attachments.length > 0 && (
-                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                              {pr.attachments.map((att) => {
-                                const fileName = att.name || att.file_name || "Attachment";
-                                return (
+                              {/* Plant Head Review & Approval Buttons */}
+                              {pr.status === "PENDING_APPROVAL" && canAuthorizePR && (
+                                <>
                                   <button
-                                    key={att.id}
                                     type="button"
-                                    onClick={() => handleOpenAttachment(att)}
+                                    onClick={() => openPRReview(pr)}
                                     style={{
-                                      fontSize: 10,
-                                      fontWeight: 700,
-                                      color: "#047857",
-                                      background: "#dcfce7",
-                                      border: "1px solid #86efac",
+                                      background: "#1e4e5c",
+                                      color: "#ffffff",
+                                      border: "none",
                                       borderRadius: 4,
-                                      padding: "2px 6px",
+                                      padding: "4px 9px",
+                                      fontSize: 11,
+                                      fontWeight: 700,
                                       cursor: "pointer",
                                       display: "inline-flex",
                                       alignItems: "center",
-                                      gap: 3,
+                                      gap: 4,
                                     }}
-                                    title={`Click to open ${fileName} as interactive table / preview`}
+                                    title="Review Requisition Details & Quotations"
                                   >
-                                    📎 {fileName}
+                                    📋 Review
                                   </button>
-                                );
-                              })}
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePRAction(pr.id, "APPROVE")}
+                                    style={{
+                                      background: "#15803d",
+                                      color: "#fff",
+                                      border: "none",
+                                      borderRadius: 4,
+                                      padding: "4px 8px",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                    title="Quick Approve PR"
+                                  >
+                                    ✓
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePRAction(pr.id, "REJECT")}
+                                    style={{
+                                      background: "#b91c1c",
+                                      color: "#fff",
+                                      border: "none",
+                                      borderRadius: 4,
+                                      padding: "4px 8px",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                    title="Reject PR"
+                                  >
+                                    ✕
+                                  </button>
+                                </>
+                              )}
+
+                              {/* Accounts Team Convert to PO Button */}
+                              {pr.status === "APPROVED" && (
+                                canCreatePO ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => startPOFromPR(pr)}
+                                    style={{
+                                      background: "#6366f1",
+                                      color: "#fff",
+                                      border: "none",
+                                      borderRadius: 4,
+                                      padding: "4px 10px",
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                    title="Create Purchase Order from approved requisition"
+                                  >
+                                    🛒 Create PO ➔
+                                  </button>
+                                ) : (
+                                  <span style={{ fontSize: 11, color: "#15803d", fontWeight: 600 }}>
+                                    ✓ Approved
+                                  </span>
+                                )
+                              )}
                             </div>
-                          )}
-                        </td>
-                        <td className="num" style={{ fontWeight: 700, fontSize: 14 }}>{totalQty}</td>
-                        <td className="num" style={{ fontWeight: 700, fontSize: 13, color: "#0f766e" }}>
-                          ₹{estValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </td>
-                      <td>
-                        <span
-                          className={`chip ${
-                            pr.priority === "Urgent"
-                              ? "chip-wscrap"
-                              : pr.priority === "High"
-                              ? "chip-wregr"
-                              : "chip-scrap"
-                          }`}
-                        >
-                          {pr.priority}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: 12 }}>
-                        <div>{pr.requested_by}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>
-                          {new Date(pr.created_at).toLocaleDateString()}
-                        </div>
-                      </td>
-                      <td>
-                        <span
-                          className={`chip ${
-                            pr.status === "APPROVED"
-                              ? "chip-avail"
-                              : pr.status === "ORDERED"
-                              ? "chip-inuse"
-                              : pr.status === "REJECTED"
-                              ? "chip-wscrap"
-                              : "chip-wregr"
-                          }`}
-                        >
-                          {pr.status === "PENDING_APPROVAL" ? "PENDING PLANT HEAD" : pr.status}
-                        </span>
-                        {pr.approved_by && (
-                          <div style={{ fontSize: 10, color: "var(--ink-soft)", marginTop: 2 }}>
-                            Approved by: <strong>{pr.approved_by}</strong>
-                          </div>
+                          </td>
+                        </tr>
+
+                        {/* Expandable Sub-Row Drawer */}
+                        {isExpanded && (
+                          <tr style={{ background: "#f8fafc", borderBottom: "2px solid #cbd5e1" }}>
+                            <td colSpan={8} style={{ padding: "12px 16px 16px" }}>
+                              <div
+                                style={{
+                                  background: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                  borderRadius: 6,
+                                  padding: 14,
+                                  boxShadow: "0 2px 6px rgba(0,0,0,0.04)",
+                                }}
+                              >
+                                {/* Top Banner: Reason & Description */}
+                                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 4, padding: "8px 10px" }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 2 }}>
+                                      🎯 Requisition Justification / Component:
+                                    </div>
+                                    <div style={{ fontSize: 12, color: "#0f172a" }}>
+                                      {pr.reason || "Standard production tooling requirement."}
+                                    </div>
+                                  </div>
+
+                                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 4, padding: "8px 10px" }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginBottom: 2 }}>
+                                      📝 Requester Operational Note:
+                                    </div>
+                                    <div style={{ fontSize: 12, color: "#0f172a" }}>
+                                      {pr.description || "No additional technical notes provided."}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Full Line Items Table */}
+                                <div style={{ marginBottom: 10 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                    <div style={{ fontSize: 12, fontWeight: 800, color: "#1e293b" }}>
+                                      Requisition Line Items ({itemsCount})
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedPRForTableView(pr)}
+                                      style={{
+                                        background: "#e0f2fe",
+                                        color: "#0369a1",
+                                        border: "1px solid #bae6fd",
+                                        borderRadius: 4,
+                                        padding: "3px 8px",
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      📊 Open in Dedicated Modal
+                                    </button>
+                                  </div>
+
+                                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, border: "1px solid #e2e8f0" }}>
+                                    <thead>
+                                      <tr style={{ background: "#f1f5f9", borderBottom: "1px solid #cbd5e1" }}>
+                                        <th style={{ padding: "6px 8px", textAlign: "center", width: 35 }}>#</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "left" }}>Tool ID &amp; Description</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "center", width: 80 }}>Category</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "center", width: 90 }}>Qty &amp; UOM</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 110 }}>Unit Price (₹)</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 120 }}>Total (₹)</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(pr.items && pr.items.length > 0 ? pr.items : [
+                                        {
+                                          tool_id: pr.tool_id,
+                                          tool_name: pr.tool_name,
+                                          qty: pr.qty,
+                                          uom: "PCS",
+                                          unit_price: pr.default_price || 0,
+                                          total_price: (pr.qty || 1) * (pr.default_price || 0),
+                                          category: "B",
+                                        }
+                                      ]).map((it, idx) => {
+                                        const lineQty = Number(it.qty) || 1;
+                                        const linePrice = Number(it.unit_price) || 0;
+                                        const lineTotal = Number(it.total_price) || (lineQty * linePrice);
+                                        return (
+                                          <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
+                                            <td style={{ padding: "6px 8px", textAlign: "center", color: "#94a3b8" }}>{idx + 1}</td>
+                                            <td style={{ padding: "6px 8px" }}>
+                                              <strong style={{ color: "#0f766e" }}>{it.tool_id}</strong>
+                                              {it.tool_name && it.tool_name !== it.tool_id && (
+                                                <span style={{ color: "#64748b", marginLeft: 6 }}>· {it.tool_name}</span>
+                                              )}
+                                              {it.is_new_tool && (
+                                                <span style={{ background: "#dbeafe", color: "#1e40af", padding: "0 4px", borderRadius: 3, fontSize: 9, fontWeight: 700, marginLeft: 6 }}>
+                                                  New Tool
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                                              <span style={{ background: "#f1f5f9", color: "#475569", padding: "1px 5px", borderRadius: 3, fontWeight: 700, fontSize: 10 }}>
+                                                Cat {it.category || "B"}
+                                              </span>
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 700 }}>
+                                              {lineQty} {it.uom || "PCS"}
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "right", fontFamily: "var(--mono)" }}>
+                                              ₹{linePrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: "#0f766e", fontFamily: "var(--mono)" }}>
+                                              ₹{lineTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                      <td className="right">
-                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                          {/* Plant Head Approval Buttons */}
-                          {pr.status === "PENDING_APPROVAL" && canAuthorizePR && (
-                            <>
-                              <button
-                                onClick={() => openPRReview(pr)}
-                                style={{
-                                  background: "#1e4e5c",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: 4,
-                                  padding: "5px 10px",
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                }}
-                                title="Review Requisition Details & Quotations"
-                              >
-                                📋 Review &amp; Authorize
-                              </button>
-                              <button
-                                onClick={() => handlePRAction(pr.id, "APPROVE")}
-                                style={{
-                                  background: "#2e7d32",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: 4,
-                                  padding: "5px 8px",
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                                title="Quick Approve PR"
-                              >
-                                ✓
-                              </button>
-                              <button
-                                onClick={() => handlePRAction(pr.id, "REJECT")}
-                                style={{
-                                  background: "#c62828",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: 4,
-                                  padding: "5px 8px",
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                                title="Reject PR"
-                              >
-                                ✕
-                              </button>
-                            </>
-                          )}
-
-                          {/* Accounts Team Convert to PO Button */}
-                          {pr.status === "APPROVED" && (
-                            canCreatePO ? (
-                              <button
-                                onClick={() => startPOFromPR(pr)}
-                                style={{
-                                  background: "#61407e",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: 4,
-                                  padding: "5px 10px",
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                🛒 Accounts: Create PO ➔
-                              </button>
-                            ) : (
-                              <span style={{ fontSize: 11, color: "#2e7d32", fontWeight: 600 }}>
-                                ✓ Approved · Awaiting Accounts PO
-                              </span>
-                            )
-                          )}
-
-                          {pr.status === "ORDERED" && (
-                            <span style={{ fontSize: 12, color: "#61407e", fontWeight: 600 }}>PO Created</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                      </React.Fragment>
                     );
-                  })
-                )}
+                  });
+                })()}
               </tbody>
             </table>
           </div>
