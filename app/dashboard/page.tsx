@@ -231,26 +231,9 @@ export default async function DashboardPage() {
           <Link
             key={t.k}
             href={t.href}
+            className="sap-kpi-tile"
             style={{
-              background: "#ffffff",
-              border: "1px solid #e2e8f0",
               borderTop: `3px solid ${t.color}`,
-              borderRadius: 8,
-              padding: "12px 14px",
-              textDecoration: "none",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "space-between",
-              boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
-              transition: "transform 0.15s ease, box-shadow 0.15s ease",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = "translateY(-2px)";
-              e.currentTarget.style.boxShadow = "0 6px 15px rgba(0,0,0,0.08)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = "translateY(0)";
-              e.currentTarget.style.boxShadow = "0 1px 3px rgba(0,0,0,0.04)";
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
