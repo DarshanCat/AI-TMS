@@ -39,6 +39,15 @@ interface InventoryRow {
   life: number | null;
 }
 
+// The plant works in Indian Standard Time, so a ledger entry belongs to the month it happened in on the plant's clock
+// (for example 00:10 IST on 1 December is a December entry, even though it is still 30 November in UTC).
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+function istMonthKey(ts: string): string {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return "";
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 7);
+}
+
 function computeDaysOut(issuedAt: any): { daysOut: number; expectedReturn: string; isOverdue: boolean } {
   if (!issuedAt) return { daysOut: 0, expectedReturn: "—", isOverdue: false };
   const issueDate = issuedAt instanceof Date ? issuedAt : new Date(String(issuedAt).replace(" ", "T"));
@@ -130,7 +139,8 @@ export default async function ReportsPage() {
 
   for (const r of ledgerRows) {
     if (!r.ts) continue;
-    const m = r.ts.slice(0, 7);
+    const m = istMonthKey(r.ts);
+    if (!m) continue;
     availableMonthsSet.add(m);
     const key = `${m}___${r.tool_id}`;
     if (!monthlyLedger.has(key)) {
@@ -155,7 +165,7 @@ export default async function ReportsPage() {
   }
 
   const sortedMonths = Array.from(availableMonthsSet).sort().reverse();
-  const currentMonthKey = sortedMonths[0] || new Date().toISOString().slice(0, 7);
+  const currentMonthKey = sortedMonths[0] || istMonthKey(new Date().toISOString());
 
   // Compile monthlyToolRows for all recorded tools
   const monthlyToolRows: MonthlyToolReportRow[] = [];

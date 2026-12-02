@@ -84,6 +84,8 @@ export default function ReportsDashboard({
   const [selectedMonth, setSelectedMonth] = useState<string>(monthsList[0] || new Date().toISOString().slice(0, 7));
   const [q, setQ] = useState("");
   const [filterType, setFilterType] = useState("All");
+  const [brokenBusy, setBrokenBusy] = useState(false);
+  const [brokenError, setBrokenError] = useState("");
 
   const categories = useMemo(() => {
     const set = new Set(masterRows.map((r) => r.type || "Other"));
@@ -200,6 +202,38 @@ export default function ReportsDashboard({
     }
 
     XLSX.writeFile(wb, `AI_TMS_Monthly_Stock_Audit_${selectedMonth}.xlsx`);
+  };
+
+  // Excel Export: ONLY the tools broken in the selected month (built on the server from the ledger, so it is complete).
+  const exportBrokenToolsExcel = async () => {
+    if (brokenBusy) return;
+    setBrokenBusy(true);
+    setBrokenError("");
+    try {
+      const res = await fetch(`/api/reports/broken-tools?month=${encodeURIComponent(selectedMonth)}`, { cache: "no-store" });
+      if (!res.ok) {
+        let message = "Could not create the broken tools report.";
+        try {
+          const body = await res.json();
+          if (body?.error) message = String(body.error);
+        } catch { /* keep the default message */ }
+        if (res.status === 401) message = "Your session has ended. Please sign in again.";
+        throw new Error(message);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `AI_TMS_Broken_Tools_${selectedMonth}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setBrokenError(err instanceof Error ? err.message : "Could not create the broken tools report.");
+    } finally {
+      setBrokenBusy(false);
+    }
   };
 
   // Excel Export: Master Data
@@ -410,6 +444,30 @@ export default function ReportsDashboard({
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
+            {activeTab === "monthly" && (
+              <button
+                className="btn"
+                title={`Download only the tools broken in ${selectedMonth}`}
+                disabled={brokenBusy}
+                style={{
+                  padding: "6px 14px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  background: "#fff",
+                  color: "#c53030",
+                  border: "1px solid #c53030",
+                  borderRadius: 6,
+                  cursor: brokenBusy ? "wait" : "pointer",
+                  opacity: brokenBusy ? 0.7 : 1,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+                onClick={exportBrokenToolsExcel}
+              >
+                <span>⬇</span> {brokenBusy ? "Preparing…" : `Broken Tools Only (${currentMonthKpi.total_broken.toLocaleString()})`}
+              </button>
+            )}
             <button
               className="btn"
               style={{
@@ -438,6 +496,12 @@ export default function ReportsDashboard({
           </div>
         )}
       </div>
+
+      {brokenError && (
+        <div role="alert" style={{ background: "#fdecec", border: "1px solid #f5b5b5", color: "#9b1c1c", padding: "8px 12px", borderRadius: 6, fontSize: 13 }}>
+          {brokenError}
+        </div>
+      )}
 
       {/* TAB 0: Monthly Stock & Audit (Available, In Use, Broken, Regrind) */}
       {activeTab === "monthly" && (
