@@ -31,6 +31,9 @@ export async function POST(req: Request) {
     const unit_price = body.unit_price !== undefined && body.unit_price !== null && body.unit_price !== ""
       ? Number(body.unit_price)
       : null;
+    const po_price = body.po_price !== undefined && body.po_price !== null && body.po_price !== ""
+      ? Number(body.po_price)
+      : null;
     const category = String(body.category || "B").trim().toUpperCase();
     const validCategory = ["A", "B", "C"].includes(category) ? category : "B";
     const expected_life = body.expected_life !== undefined && body.expected_life !== null && body.expected_life !== ""
@@ -64,13 +67,13 @@ export async function POST(req: Request) {
     await query(`
       INSERT INTO tool_master (
         tool_id, name, type, storage_location, vendor, brand, supplier_code,
-        unit_price, expected_life, life_uom, current_life, max_regrind, category, regrind_count,
+        unit_price, po_price, expected_life, life_uom, current_life, max_regrind, category, regrind_count,
         created_at, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW())
     `, [
       tool_id, name, type, loc, vendor, brand, supplier_code,
-      unit_price, expected_life, life_uom, current_life, max_regrind, validCategory, regrind_count
+      unit_price, po_price, expected_life, life_uom, current_life, max_regrind, validCategory, regrind_count
     ]);
 
     await query(`
@@ -133,6 +136,9 @@ export async function PATCH(req: Request) {
     const unit_price = body.unit_price !== undefined 
       ? (body.unit_price !== null && body.unit_price !== "" ? Number(body.unit_price) : null) 
       : undefined;
+    const po_price = body.po_price !== undefined
+      ? (body.po_price !== null && body.po_price !== "" ? Number(body.po_price) : null)
+      : undefined;
     const expected_life = body.expected_life !== undefined
       ? (body.expected_life !== null && body.expected_life !== "" ? Number(body.expected_life) : null)
       : undefined;
@@ -171,6 +177,7 @@ export async function PATCH(req: Request) {
         brand = CASE WHEN $8::boolean THEN $9 ELSE brand END,
         supplier_code = CASE WHEN $10::boolean THEN $11 ELSE supplier_code END,
         unit_price = CASE WHEN $12::boolean THEN $13::numeric ELSE unit_price END,
+        po_price = CASE WHEN $26::boolean THEN $27::numeric ELSE po_price END,
         expected_life = CASE WHEN $14::boolean THEN $15::numeric ELSE expected_life END,
         life_uom = CASE WHEN $16::boolean THEN $17 ELSE life_uom END,
         current_life = CASE WHEN $18::boolean THEN $19::numeric ELSE current_life END,
@@ -190,7 +197,8 @@ export async function PATCH(req: Request) {
       current_life !== undefined, current_life ?? 0,
       max_regrind !== undefined, max_regrind ?? 0,
       category !== undefined, category ?? 'B',
-      regrind_count !== undefined, regrind_count ?? 0
+      regrind_count !== undefined, regrind_count ?? 0,
+      po_price !== undefined, po_price ?? null
     ]);
 
     // If renamed, also update audit logs where FK isn't strict

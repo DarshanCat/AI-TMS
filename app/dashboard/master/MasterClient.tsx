@@ -45,6 +45,7 @@ export default function MasterClient({
   const [newToolBrand, setNewToolBrand] = useState("");
   const [newToolSupplierCode, setNewToolSupplierCode] = useState("");
   const [newToolPrice, setNewToolPrice] = useState("");
+  const [newToolPoPrice, setNewToolPoPrice] = useState("");
   const [newToolExpectedLife, setNewToolExpectedLife] = useState("");
   const [newToolLifeUom, setNewToolLifeUom] = useState("Meters");
   const [newToolCurrentLife, setNewToolCurrentLife] = useState("");
@@ -62,6 +63,7 @@ export default function MasterClient({
   const [editBrand, setEditBrand] = useState("");
   const [editSupplierCode, setEditSupplierCode] = useState("");
   const [editPrice, setEditPrice] = useState("");
+  const [editPoPrice, setEditPoPrice] = useState("");
   const [editExpectedLife, setEditExpectedLife] = useState("");
   const [editLifeUom, setEditLifeUom] = useState("Meters");
   const [editCurrentLife, setEditCurrentLife] = useState("");
@@ -136,6 +138,7 @@ export default function MasterClient({
       (t.brand || "").toLowerCase().includes(s) ||
       (t.supplier_code || "").toLowerCase().includes(s) ||
       (t.unit_price !== null && String(t.unit_price).includes(s)) ||
+      (t.po_price !== null && String(t.po_price).includes(s)) ||
       (t.expected_life !== null && String(t.expected_life).includes(s))
     );
   });
@@ -191,6 +194,7 @@ export default function MasterClient({
           brand: newToolBrand.trim(),
           supplier_code: newToolSupplierCode.trim(),
           unit_price: newToolPrice ? Number(newToolPrice) : null,
+          po_price: newToolPoPrice ? Number(newToolPoPrice) : null,
           expected_life: expLife,
           life_uom: newToolLifeUom.trim() || "Meters",
           current_life: curLife || 0,
@@ -213,6 +217,7 @@ export default function MasterClient({
         brand: newToolBrand.trim(),
         supplier_code: newToolSupplierCode.trim(),
         unit_price: newToolPrice ? Number(newToolPrice) : null,
+        po_price: newToolPoPrice ? Number(newToolPoPrice) : null,
         expected_life: expLife,
         life_uom: newToolLifeUom.trim() || "Meters",
         current_life: curLife || 0,
@@ -234,6 +239,7 @@ export default function MasterClient({
       setNewToolBrand("");
       setNewToolSupplierCode("");
       setNewToolPrice("");
+      setNewToolPoPrice("");
       setNewToolExpectedLife("");
       setNewToolLifeUom("Meters");
       setNewToolCurrentLife("");
@@ -258,6 +264,7 @@ export default function MasterClient({
     setEditBrand(t.brand || "");
     setEditSupplierCode(t.supplier_code || "");
     setEditPrice(t.unit_price !== null ? String(t.unit_price) : "");
+    setEditPoPrice(t.po_price !== null && t.po_price !== undefined ? String(t.po_price) : "");
     setEditExpectedLife(t.expected_life !== null ? String(t.expected_life) : "");
     setEditLifeUom(t.life_uom || "Meters");
     setEditCurrentLife(t.current_life !== null ? String(t.current_life) : (t.life !== null ? String(t.life) : ""));
@@ -292,6 +299,7 @@ export default function MasterClient({
           brand: editBrand.trim(),
           supplier_code: editSupplierCode.trim(),
           unit_price: editPrice ? Number(editPrice) : null,
+          po_price: editPoPrice ? Number(editPoPrice) : null,
           expected_life: expLife,
           life_uom: editLifeUom.trim() || "Meters",
           current_life: curLife || 0,
@@ -319,6 +327,7 @@ export default function MasterClient({
                 brand: editBrand.trim(),
                 supplier_code: editSupplierCode.trim(),
                 unit_price: editPrice ? Number(editPrice) : null,
+                po_price: editPoPrice ? Number(editPoPrice) : null,
                 expected_life: expLife,
                 life_uom: editLifeUom.trim() || "Meters",
                 current_life: curLife || 0,
@@ -786,6 +795,7 @@ export default function MasterClient({
                 <th>Permanent Storage Location</th>
                 <th>Supplier & Make</th>
                 <th className="right">P Price (₹)</th>
+                <th className="right">PO Price (₹)</th>
                 <th className="right">Total Value</th>
                 <th className="right">In Store</th>
                 <th className="right">In Use</th>
@@ -892,6 +902,9 @@ export default function MasterClient({
                     </td>
                     <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#166534" : "#95a5a6", fontSize: 13 }}>
                       {fmtCurrency(t.unit_price)}
+                    </td>
+                    <td className="num" style={{ fontWeight: 700, color: t.po_price ? "#0369a1" : "#95a5a6", fontSize: 13 }}>
+                      {fmtCurrency(t.po_price)}
                     </td>
                     <td className="num" style={{ fontWeight: 700, color: t.unit_price ? "#27ae60" : "#95a5a6" }}>
                       {t.unit_price ? fmtCurrency(t.unit_price * t.owned) : "—"}
@@ -1000,7 +1013,7 @@ export default function MasterClient({
             })}
               {filtTools.length === 0 && (
                 <tr>
-                  <td colSpan={isAdmin ? 15 : 14} style={{ textAlign: "center", padding: 30, color: "#888" }}>
+                  <td colSpan={isAdmin ? 16 : 15} style={{ textAlign: "center", padding: 30, color: "#888" }}>
                     No matching master tools found.
                   </td>
                 </tr>
@@ -1224,7 +1237,7 @@ export default function MasterClient({
                     />
                   </div>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Supplier Item / Catalog Code</label>
                     <input
@@ -1246,6 +1259,19 @@ export default function MasterClient({
                       placeholder="e.g. 5000"
                       value={newToolPrice}
                       onChange={(e) => setNewToolPrice(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4, color: "#0369a1" }}>PO Pricing (₹ INR) <span style={{ fontSize: 10, fontWeight: 600 }}>(Tool Engineer Only)</span></label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%", fontWeight: 700, borderColor: "#bae6fd" }}
+                      placeholder="e.g. 4500"
+                      value={newToolPoPrice}
+                      onChange={(e) => setNewToolPoPrice(e.target.value)}
                     />
                   </div>
                 </div>
@@ -1439,7 +1465,7 @@ export default function MasterClient({
                     />
                   </div>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>Supplier Item / Catalog Code</label>
                     <input
@@ -1461,6 +1487,19 @@ export default function MasterClient({
                       placeholder="e.g. 5000"
                       value={editPrice}
                       onChange={(e) => setEditPrice(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4, color: "#0369a1" }}>PO Pricing (₹ INR) <span style={{ fontSize: 10, fontWeight: 600 }}>(Tool Engineer Only)</span></label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input"
+                      style={{ width: "100%", fontWeight: 700, borderColor: "#bae6fd" }}
+                      placeholder="e.g. 4500"
+                      value={editPoPrice}
+                      onChange={(e) => setEditPoPrice(e.target.value)}
                     />
                   </div>
                 </div>

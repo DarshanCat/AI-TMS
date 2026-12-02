@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
-import EnterpriseShell from "./EnterpriseShell";
 
 const SUPER_ADMIN_NAV: [string, string][] = [
   ["Dashboard", "/dashboard"],
@@ -196,17 +196,74 @@ export default async function DashboardLayout({ children }: { children: React.Re
     navHeading = "Full System (View Only)";
   }
 
-  const accessibleUrls = navItems.map(([, href]) => href);
+  const who = user.email;
 
   return (
-    <EnterpriseShell
-      user={user}
-      roleBadge={roleBadge}
-      badgeBg={badgeBg}
-      navHeading={navHeading}
-      accessibleUrls={accessibleUrls}
-    >
-      {children}
-    </EnterpriseShell>
+    <div style={{ display: "grid", gridTemplateColumns: "230px 1fr", minHeight: "100vh" }}>
+      <aside style={{ background: "var(--steel-dark)", color: "#c9d6da", display: "flex", flexDirection: "column" }}>
+        <div style={{ padding: "18px 18px 14px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ fontWeight: 800, color: "#fff", fontSize: 16, letterSpacing: "0.02em" }}>AI-TMS</div>
+            <span style={{
+              fontSize: 10,
+              fontWeight: 800,
+              padding: "2px 7px",
+              borderRadius: 4,
+              letterSpacing: "0.05em",
+              textTransform: "uppercase",
+              background: badgeBg,
+              color: "#fff",
+              boxShadow: "0 2px 6px rgba(0,0,0,0.25)",
+            }}>
+              {roleBadge}
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: "#7fa0a9", marginTop: 2 }}>Vijay Spheroidals</div>
+        </div>
+
+        <nav style={{ padding: 10, flex: 1, overflowY: "auto" }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#5a7a83", padding: "6px 12px 4px", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+            {navHeading}
+          </div>
+          {navItems.map(([label, href]) => (
+            <Link key={href} href={href}
+              style={{
+                display: "block",
+                padding: "8px 12px",
+                color: href === "/dashboard/users" ? "#6ee7b7" : href === "/dashboard/p2p" ? "#7dd3fc" : "#aebfc4",
+                borderRadius: 6,
+                fontSize: 13,
+                marginBottom: 2,
+                fontWeight: href === "/dashboard/p2p" || href === "/dashboard/users" ? 600 : 400
+              }}>
+              {label}
+            </Link>
+          ))}
+        </nav>
+
+        <div style={{ padding: 14, borderTop: "1px solid rgba(255,255,255,0.08)", fontSize: 12 }}>
+          <div style={{ fontWeight: 600, color: "#fff", fontSize: 12 }}>{user.name || "Logged In"}</div>
+          <div style={{ color: "#7fa0a9", marginBottom: 8, fontSize: 11, wordBreak: "break-all" }}>{who}</div>
+          <form action="/auth/signout" method="post">
+            <button className="btn-ghost" style={{ border: "1px solid #2c6b7c", color: "#c9d6da", borderRadius: 6, padding: "5px 12px", background: "transparent", cursor: "pointer", fontSize: 11, width: "100%" }}>
+              Sign out
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <header style={{ height: 52, borderBottom: "1px solid var(--line)", background: "var(--panel)", display: "flex", alignItems: "center", padding: "0 24px" }}>
+          <div style={{ fontWeight: 600, fontSize: 13, color: "var(--ink-soft)" }}>
+            Tool Management System · {isSuperAdmin ? "Super Administrator Console" : isAdmin ? "Tool Engineering & Ops Console" : isCEO ? "Executive Management Console" : isPlantHead ? "Plant Operations & Approvals Console" : isAccounts ? "Accounts & Commercial Console" : isStores ? "Stores Goods Receipt (GRN) Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
+          </div>
+          <div style={{ flex: 1 }} />
+          <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
+            Store · Operations · Regrind
+          </div>
+        </header>
+        <main style={{ padding: 24, overflow: "auto" }}>{children}</main>
+      </div>
+    </div>
   );
 }

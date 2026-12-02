@@ -13,6 +13,7 @@ export interface MasterToolRow {
   brand: string;
   supplier_code: string;
   unit_price: number | null;
+  po_price: number | null;
   expected_life: number | null;
   base_expected_life?: number | null;
   life_uom: string;
@@ -66,6 +67,7 @@ export default async function MasterPage() {
       COALESCE(m.brand, '') AS brand,
       COALESCE(m.supplier_code, '') AS supplier_code,
       m.unit_price,
+      m.po_price,
       m.expected_life,
       COALESCE(m.base_expected_life, m.expected_life, 60) AS base_expected_life,
       COALESCE(m.life_uom, 'Meters') AS life_uom,

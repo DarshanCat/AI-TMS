@@ -1,6 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
 import { query } from "@/lib/db";
-import Link from "next/link";
 import RecentActivity, { RecentLedgerItem, RecentP2pItem } from "./RecentActivity";
 
 export const dynamic = "force-dynamic";
@@ -17,71 +16,15 @@ export default async function DashboardPage() {
   const sum = (k: "avail" | "inuse" | "wregr" | "atregr" | "wscrap" | "scrap") =>
     rows.reduce((a: number, r: any) => a + (Number(r[k]) || 0), 0);
 
-  // Live KPI totals computed from tool_inventory with SAP ERP semantic themes
+  // Live KPI totals computed from tool_inventory
   const kpis = [
-    {
-      k: "Tools Tracked",
-      v: rows.length,
-      sub: "Total registered in master",
-      color: "#0284c7",
-      bg: "#f0f9ff",
-      href: "/dashboard/master",
-      icon: "📑",
-    },
-    {
-      k: "Available (Crib)",
-      v: sum("avail"),
-      sub: "Ready for floor issuance",
-      color: "#16a34a",
-      bg: "#f0fdf4",
-      href: "/dashboard/inventory",
-      icon: "✅",
-    },
-    {
-      k: "In Use (Spindles)",
-      v: sum("inuse"),
-      sub: "Active on machines",
-      color: "#2563eb",
-      bg: "#eff6ff",
-      href: "/dashboard/prepare",
-      icon: "⚙️",
-    },
-    {
-      k: "Waiting Regrind",
-      v: sum("wregr"),
-      sub: "Pending re-sharpening",
-      color: "#d97706",
-      bg: "#fffbeb",
-      href: "/dashboard/p2p?tab=qa",
-      icon: "🔄",
-    },
-    {
-      k: "Waiting Scrap",
-      v: sum("wscrap"),
-      sub: "QA scrap inspection",
-      color: "#dc2626",
-      bg: "#fef2f2",
-      href: "/dashboard/scrap",
-      icon: "⚠️",
-    },
-    {
-      k: "At Vendor",
-      v: sum("atregr"),
-      sub: "Sent for external regrind",
-      color: "#9333ea",
-      bg: "#faf5ff",
-      href: "/dashboard/ledger",
-      icon: "🚚",
-    },
-    {
-      k: "Scrapped Total",
-      v: sum("scrap"),
-      sub: "Decommissioned tools",
-      color: "#64748b",
-      bg: "#f8fafc",
-      href: "/dashboard/scrap",
-      icon: "🗑️",
-    },
+    { k: "Tools tracked", v: rows.length, accent: true },
+    { k: "Available", v: sum("avail") },
+    { k: "In use", v: sum("inuse") },
+    { k: "Waiting regrind", v: sum("wregr") },
+    { k: "Waiting scrap", v: sum("wscrap") },
+    { k: "At vendor", v: sum("atregr") },
+    { k: "Scrapped", v: sum("scrap") },
   ];
 
   // Fetch recent tool ledger transactions joined with master descriptions
@@ -169,86 +112,17 @@ export default async function DashboardPage() {
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 18, flexWrap: "wrap", gap: 12 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
-            <span style={{ fontSize: 11, fontWeight: 800, padding: "2px 6px", borderRadius: 4, background: "#0284c7", color: "#ffffff" }}>
-              SAP S/4 TMS
-            </span>
-            <span style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>PLANT 1001 · FOUNDRY &amp; CNC</span>
-          </div>
-          <h1 style={{ fontSize: 20, fontWeight: 800, margin: 0, color: "#0f172a", letterSpacing: "-0.01em" }}>
-            Crib Executive Cockpit
-          </h1>
-          <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#64748b" }}>
-            {has ? "Live crib inventory, tool spindle tracking, and P2P lifecycle across Vijay Spheroidals." : "Live tool inventory across the crib. (0 tools currently registered)"}
-          </p>
-        </div>
+      <h1 className="page-title">Dashboard</h1>
+      <p className="page-sub">
+        {has ? "Live tool inventory across the crib." : "Live tool inventory across the crib. (0 tools currently registered)"}
+      </p>
 
-        <div style={{ display: "flex", gap: 8 }}>
-          <Link
-            href="/dashboard/inbox"
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              padding: "6px 12px",
-              borderRadius: 6,
-              background: "#0284c7",
-              color: "#ffffff",
-              textDecoration: "none",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              boxShadow: "0 1px 3px rgba(2,132,199,0.25)",
-            }}
-          >
-            <span>+ Quick Issue / Move</span>
-          </Link>
-          <Link
-            href="/dashboard/p2p"
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              padding: "6px 12px",
-              borderRadius: 6,
-              background: "#ffffff",
-              color: "#0f766e",
-              border: "1px solid #99f6e4",
-              textDecoration: "none",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <span>🛒 Procure (P2P)</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* SAP Fiori Industrial Analytical Tiles */}
-      <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", marginBottom: 20 }}>
+      <div className="grid-kpi">
         {kpis.map((t) => (
-          <Link
-            key={t.k}
-            href={t.href}
-            className="sap-kpi-tile"
-            style={{
-              borderTop: `3px solid ${t.color}`,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                {t.k}
-              </span>
-              <span style={{ fontSize: 16 }}>{t.icon}</span>
-            </div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", fontFamily: "var(--mono)", lineHeight: 1.1 }}>
-              {t.v.toLocaleString()}
-            </div>
-            <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4, fontWeight: 500 }}>
-              {t.sub}
-            </div>
-          </Link>
+          <div key={t.k} className={"kpi" + (t.accent ? " accent" : "")}>
+            <div className="k">{t.k}</div>
+            <div className="v">{t.v.toLocaleString()}</div>
+          </div>
         ))}
       </div>
 
