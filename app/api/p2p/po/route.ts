@@ -138,12 +138,14 @@ export async function POST(req: Request) {
     }
 
     // Role check: Only Accounts, Admin, or Super Admin can create PO
-    const canCreatePO = ["accounts", "super_admin", "admin"].includes(user.role || "");
+    const userRoleLower = (user.role || "").toLowerCase();
+    const canCreatePO = ["accounts", "super_admin", "admin"].includes(userRoleLower);
     if (!canCreatePO) {
       return NextResponse.json({
         error: "Permission denied: Purchase Orders must be created by the Accounts / Purchase Team."
       }, { status: 403 });
     }
+    const isStrictAccounts = userRoleLower === "accounts";
 
     const body = await req.json();
     const vendorName = String(body.vendor_name || "").trim();
@@ -343,6 +345,12 @@ export async function POST(req: Request) {
     }
 
     // Calculate Taxes based on taxType & gstRate
+    if (isStrictAccounts && prIdsToMarkOrdered.length === 0) {
+      return NextResponse.json({
+        error: "Permission denied: Accounts can only create Purchase Orders from an Approved PR."
+      }, { status: 403 });
+    }
+
     let cgstPct = 0;
     let cgstAmount = 0;
     let sgstPct = 0;

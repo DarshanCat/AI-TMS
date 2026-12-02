@@ -110,6 +110,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized: Please sign in." }, { status: 401 });
     }
 
+    const userRoleLower = (user.role || "").toLowerCase();
+    const canRaisePR = ["super_admin", "admin", "tool_engineer", "engineer", "tms_manager", "qa_inspector", "operator"].includes(userRoleLower);
+    if (!canRaisePR) {
+      return NextResponse.json({
+        error: "Permission denied: Only Tool Engineering, QA, and Shop Floor teams can raise Purchase Requisitions."
+      }, { status: 403 });
+    }
+
     const body = await req.json();
     const vendorName = String(body.vendor_name || "").trim();
     const quotationNo = String(body.quotation_no || "").trim();

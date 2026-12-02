@@ -334,9 +334,15 @@ export default function P2PConsole({
   }, [allowedTabs, activeTab]);
 
   // Role Action Permissions: Admin and Super Admin have full authority across all stages
-  const canRaisePR = true;
+  const canRaisePR =
+    !isDirectAccounts &&
+    !isDirectCEO &&
+    !isDirectStores &&
+    userRole !== "viewer" &&
+    ["ALL", "TMS_QA", "ENGINEER"].includes(effectiveRole);
   const canAuthorizePR = ["PLANT_HEAD", "CEO", "ALL"].includes(effectiveRole) && (isDirectPlantHead || isDirectCEO || isGlobalAdmin);
   const canCreatePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
+  const canCreateDirectPO = isGlobalAdmin && effectiveRole === "ALL";
   const canApprovePO = ["CEO", "ALL"].includes(effectiveRole) && (isDirectCEO || isGlobalAdmin);
   const canPlacePO = ["ACCOUNTS", "ALL"].includes(effectiveRole) && (isDirectAccounts || isGlobalAdmin);
   const canInwardGRN = ["STORES", "TMS_QA", "ALL"].includes(effectiveRole) && (isDirectStores || isDirectTMS || isGlobalAdmin);
@@ -386,6 +392,10 @@ export default function P2PConsole({
   const [prStatusTab, setPrStatusTab] = useState<"ALL" | "PENDING_APPROVAL" | "APPROVED" | "ORDERED" | "REJECTED">("ALL");
   const [prSearchQuery, setPrSearchQuery] = useState("");
   const [expandedPRId, setExpandedPRId] = useState<number | null>(null);
+
+  // PO Table Filter & Search States
+  const [poStatusTab, setPoStatusTab] = useState<"ALL" | "PENDING_CEO_APPROVAL" | "APPROVED" | "REJECTED">("ALL");
+  const [poSearchQuery, setPoSearchQuery] = useState("");
 
   // Modals visibility
   const [showPRModal, setShowPRModal] = useState(false);
@@ -2928,15 +2938,105 @@ export default function P2PConsole({
         <div className="panel">
           <div className="panel-head">
             <span>Purchase Orders (PO) Register ({pos.length})</span>
-            {canCreatePO && (
+            {canCreateDirectPO ? (
               <button
                 onClick={openNewPOModal}
                 className="btn"
                 style={{ fontSize: 12, padding: "5px 12px" }}
               >
-                + Create Multi-Line PO (Accounts)
+                + Create Multi-Line PO (Admin Direct)
               </button>
-            )}
+            ) : canCreatePO ? (
+              <span style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                To create a PO, select an Approved PR in Tab 1 and click &ldquo;Accounts: Create PO&rdquo;.
+              </span>
+            ) : null}
+          </div>
+
+          {/* PO Filter Tabs & Search Bar */}
+          <div
+            style={{
+              padding: "10px 16px",
+              background: "#ffffff",
+              borderBottom: "1px solid #e2e8f0",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                { id: "ALL", label: "All POs", count: pos.length },
+                { id: "PENDING_CEO_APPROVAL", label: "⏳ Pending CEO Approval", count: pos.filter(p => p.status === "PENDING_CEO_APPROVAL").length },
+                { id: "APPROVED", label: "✅ Approved / Placed", count: pos.filter(p => ["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED", "RECEIVED"].includes(p.status)).length },
+                { id: "REJECTED", label: "❌ Rejected / Cancelled", count: pos.filter(p => ["REJECTED_BY_CEO", "CANCELLED"].includes(p.status)).length },
+              ].map((tab) => {
+                const isActive = poStatusTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPoStatusTab(tab.id as any)}
+                    style={{
+                      padding: "5px 11px",
+                      fontSize: 11,
+                      fontWeight: isActive ? 800 : 600,
+                      background: isActive ? "#61407e" : "#f8fafc",
+                      color: isActive ? "#ffffff" : "#475569",
+                      border: `1px solid ${isActive ? "#61407e" : "#cbd5e1"}`,
+                      borderRadius: 20,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      style={{
+                        background: isActive ? "rgba(255,255,255,0.25)" : "#e2e8f0",
+                        color: isActive ? "#ffffff" : "#334155",
+                        borderRadius: 10,
+                        padding: "0 6px",
+                        fontSize: 10,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="text"
+                placeholder="🔍 Search PO #, Tool, Vendor..."
+                value={poSearchQuery}
+                onChange={(e) => setPoSearchQuery(e.target.value)}
+                style={{
+                  padding: "5px 10px",
+                  fontSize: 12,
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  width: 230,
+                  outline: "none",
+                }}
+              />
+              {poSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setPoSearchQuery("")}
+                  style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", fontSize: 12 }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
 
           <div style={{ overflowX: "auto" }}>
@@ -2955,18 +3055,61 @@ export default function P2PConsole({
                 </tr>
               </thead>
               <tbody>
-                {pos.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} style={{ textAlign: "center", padding: 32, color: "var(--ink-soft)" }}>
-                      No purchase orders recorded yet. Accounts team creates POs from approved PRs.
-                    </td>
-                  </tr>
-                ) : (
-                  pos.map((po) => {
+                {(() => {
+                  const filteredPos = pos.filter((po) => {
+                    if (poStatusTab === "PENDING_CEO_APPROVAL" && po.status !== "PENDING_CEO_APPROVAL") return false;
+                    if (poStatusTab === "APPROVED" && !["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED", "RECEIVED"].includes(po.status)) return false;
+                    if (poStatusTab === "REJECTED" && !["REJECTED_BY_CEO", "CANCELLED"].includes(po.status)) return false;
+                    if (!poSearchQuery.trim()) return true;
+                    const q = poSearchQuery.toLowerCase();
+                    const matchPoNo = (po.po_no || "").toLowerCase().includes(q);
+                    const matchPrNo = (po.pr_no || "").toLowerCase().includes(q);
+                    const matchVendor = (po.vendor_name || "").toLowerCase().includes(q);
+                    const matchTool = (po.tool_id || "").toLowerCase().includes(q) || (po.tool_name || "").toLowerCase().includes(q);
+                    const matchItemTool = po.items?.some(it => (it.tool_id || "").toLowerCase().includes(q) || (it.tool_name || "").toLowerCase().includes(q));
+                    return matchPoNo || matchPrNo || matchVendor || matchTool || matchItemTool;
+                  });
+
+                  if (filteredPos.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={9} style={{ textAlign: "center", padding: 32, color: "var(--ink-soft)" }}>
+                          {poSearchQuery || poStatusTab !== "ALL"
+                            ? "No purchase orders match your current filter."
+                            : "No purchase orders recorded yet. Accounts team creates POs from approved PRs."}
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  return filteredPos.map((po) => {
                     const balance = po.qty - po.total_received_qty;
+                    const isApprovedOrPlaced = ["APPROVED_BY_CEO", "PLACED", "PARTIAL_RECEIVED", "RECEIVED"].includes(po.status);
                     return (
                       <tr key={po.id}>
-                        <td className="id" style={{ fontWeight: 700, color: "#61407e" }}>{po.po_no}</td>
+                        <td className="id">
+                          <button
+                            type="button"
+                            onClick={() => openCEOReview(po)}
+                            style={{
+                              background: "#f3e8ff",
+                              border: "1px solid #d8b4fe",
+                              color: "#61407e",
+                              fontWeight: 800,
+                              fontFamily: "var(--mono)",
+                              fontSize: 12,
+                              padding: "3px 8px",
+                              borderRadius: 4,
+                              cursor: "pointer",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                            title="Click to view full PO pricing, discount & GST breakdown"
+                          >
+                            {po.po_no}
+                          </button>
+                        </td>
                         <td>
                           {po.items && po.items.length > 1 ? (
                             <div>
@@ -3030,8 +3173,16 @@ export default function P2PConsole({
                         </td>
                         <td className="num" style={{ fontWeight: 700 }}>{po.qty}</td>
                         <td className="num" style={{ color: "#1b5e20", fontWeight: 700 }}>{po.total_received_qty}</td>
-                        <td className="num" style={{ fontWeight: 600 }}>
-                          ₹{Number(po.total_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        <td className="num" style={{ fontWeight: 700 }}>
+                          <div>₹{Number(po.total_price).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</div>
+                          {(Number(po.discount_amount || 0) > 0 || Number(po.tax_amount || 0) > 0) && (
+                            <div style={{ fontSize: 10, color: "#64748b", fontWeight: 500, marginTop: 2 }}>
+                              {Number(po.discount_amount || 0) > 0 && (
+                                <span style={{ color: "#16a34a" }}>-₹{Number(po.discount_amount).toLocaleString("en-IN")} disc · </span>
+                              )}
+                              <span>{po.tax_type === "EXEMPT" ? "0% GST" : "Incl. GST"}</span>
+                            </div>
+                          )}
                         </td>
                         <td>
                           <span style={{ fontWeight: 700, color: "#c8781e" }}>
@@ -3041,18 +3192,28 @@ export default function P2PConsole({
                         <td>
                           <span
                             className={`chip ${
-                              po.status === "RECEIVED"
-                                ? "chip-avail"
-                                : po.status === "PLACED"
-                                ? "chip-inuse"
-                                : po.status === "APPROVED_BY_CEO"
+                              isApprovedOrPlaced
                                 ? "chip-avail"
                                 : po.status === "PENDING_CEO_APPROVAL"
                                 ? "chip-wregr"
-                                : "chip-scrap"
+                                : "chip-wscrap"
                             }`}
                           >
-                            {po.status === "PENDING_CEO_APPROVAL" ? "PENDING CEO & MD" : po.status}
+                            {po.status === "PENDING_CEO_APPROVAL"
+                              ? "⏳ PENDING CEO APPROVAL"
+                              : po.status === "APPROVED_BY_CEO"
+                              ? "✅ CEO APPROVED"
+                              : po.status === "PLACED"
+                              ? "✅ APPROVED · PLACED"
+                              : po.status === "PARTIAL_RECEIVED"
+                              ? "✅ APPROVED · PARTIAL GRN"
+                              : po.status === "RECEIVED"
+                              ? "✅ APPROVED · RECEIVED"
+                              : po.status === "REJECTED_BY_CEO"
+                              ? "❌ REJECTED BY CEO"
+                              : po.status === "CANCELLED"
+                              ? "🚫 CANCELLED"
+                              : po.status}
                           </span>
                           {po.status === "REJECTED_BY_CEO" && (
                             <div style={{ fontSize: 11, color: "#b91c1c", marginTop: 4, background: "#fef2f2", padding: "4px 8px", borderRadius: 4, border: "1px solid #fecaca" }}>
@@ -3077,6 +3238,27 @@ export default function P2PConsole({
                         </td>
                         <td className="right">
                           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                            {/* Universal View Pricing / Discount / GST Details Button */}
+                            {!(po.status === "PENDING_CEO_APPROVAL" && canApprovePO) && (
+                              <button
+                                type="button"
+                                onClick={() => openCEOReview(po)}
+                                style={{
+                                  background: "#f3e8ff",
+                                  color: "#61407e",
+                                  border: "1px solid #d8b4fe",
+                                  borderRadius: 4,
+                                  padding: "5px 10px",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                                title="View full PO pricing, discount & GST breakdown"
+                              >
+                                👁️ View Details
+                              </button>
+                            )}
+
                             {/* CEO & MD Approval Gate */}
                             {po.status === "PENDING_CEO_APPROVAL" && canApprovePO && (
                               <>
@@ -3200,8 +3382,8 @@ export default function P2PConsole({
                         </td>
                       </tr>
                     );
-                  })
-                )}
+                  });
+                })()}
               </tbody>
             </table>
           </div>
@@ -5441,10 +5623,12 @@ export default function P2PConsole({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
               <div>
                 <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#61407e" }}>
-                  👑 Executive Financial Authorization: {selectedPOForCEO.po_no}
+                  {selectedPOForCEO.status === "PENDING_CEO_APPROVAL" && canApprovePO
+                    ? `👑 Executive Financial Authorization: ${selectedPOForCEO.po_no}`
+                    : `📄 Purchase Order Details: ${selectedPOForCEO.po_no}`}
                 </h2>
                 <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
-                  Review line items, vendor quotations, and authorize Purchase Order for procurement placement.
+                  Full line-item pricing, discount breakdown, GST calculation, and vendor quotation attachments.
                 </div>
               </div>
               <button
@@ -5453,6 +5637,53 @@ export default function P2PConsole({
               >
                 ✕
               </button>
+            </div>
+
+            {/* Approval Status Banner */}
+            <div
+              style={{
+                padding: "8px 12px",
+                borderRadius: 6,
+                marginBottom: 12,
+                fontSize: 12,
+                fontWeight: 700,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+                background:
+                  selectedPOForCEO.status === "PENDING_CEO_APPROVAL"
+                    ? "#fffbeb"
+                    : ["REJECTED_BY_CEO", "CANCELLED"].includes(selectedPOForCEO.status)
+                    ? "#fef2f2"
+                    : "#f0fdf4",
+                border:
+                  selectedPOForCEO.status === "PENDING_CEO_APPROVAL"
+                    ? "1px solid #fde68a"
+                    : ["REJECTED_BY_CEO", "CANCELLED"].includes(selectedPOForCEO.status)
+                    ? "1px solid #fecaca"
+                    : "1px solid #bbf7d0",
+                color:
+                  selectedPOForCEO.status === "PENDING_CEO_APPROVAL"
+                    ? "#92400e"
+                    : ["REJECTED_BY_CEO", "CANCELLED"].includes(selectedPOForCEO.status)
+                    ? "#991b1b"
+                    : "#166534",
+              }}
+            >
+              <span>
+                {selectedPOForCEO.status === "PENDING_CEO_APPROVAL"
+                  ? "⏳ Status: Pending CEO & MD Approval"
+                  : selectedPOForCEO.status === "REJECTED_BY_CEO"
+                  ? "❌ Status: Rejected by CEO"
+                  : selectedPOForCEO.status === "CANCELLED"
+                  ? "🚫 Status: Cancelled"
+                  : `✅ Status: Approved (${selectedPOForCEO.status})`}
+              </span>
+              {selectedPOForCEO.ceo_approved_by && (
+                <span>Authorized by: {selectedPOForCEO.ceo_approved_by}</span>
+              )}
             </div>
 
             {/* PO Header Overview */}
@@ -5628,13 +5859,17 @@ export default function P2PConsole({
                   ) : (
                     <>
                       <div>
-                        <span style={{ color: "#64748b" }}>CGST (9%):</span>
+                        <span style={{ color: "#64748b" }}>
+                          CGST ({selectedPOForCEO.cgst_pct || (Number(selectedPOForCEO.gst_rate ?? 18) / 2)}%):
+                        </span>
                         <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
                           +₹{Number(selectedPOForCEO.cgst_amount || (Number(selectedPOForCEO.tax_amount || 0) / 2)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </div>
                       </div>
                       <div>
-                        <span style={{ color: "#64748b" }}>SGST (9%):</span>
+                        <span style={{ color: "#64748b" }}>
+                          SGST ({selectedPOForCEO.sgst_pct || (Number(selectedPOForCEO.gst_rate ?? 18) / 2)}%):
+                        </span>
                         <div style={{ fontWeight: 700, color: "#61407e", fontSize: 13 }}>
                           +₹{Number(selectedPOForCEO.sgst_amount || (Number(selectedPOForCEO.tax_amount || 0) / 2)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </div>
@@ -5696,73 +5931,102 @@ export default function P2PConsole({
               </div>
             )}
 
-            {/* CEO Authorization Remarks */}
-            <div style={{ marginBottom: 18 }}>
-              <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
-                CEO &amp; MD Authorization Remarks
-              </label>
-              <textarea
-                className="input"
-                rows={2}
-                placeholder="Optional executive authorization remarks or mandatory rejection reason..."
-                value={ceoRemarks}
-                onChange={(e) => setCeoRemarks(e.target.value)}
-                style={{ width: "100%", padding: 8, fontSize: 12 }}
-              />
-            </div>
+            {/* CEO Authorization Remarks (editable only when pending CEO approval) */}
+            {selectedPOForCEO.status === "PENDING_CEO_APPROVAL" && canApprovePO ? (
+              <>
+                <div style={{ marginBottom: 18 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                    CEO &amp; MD Authorization Remarks
+                  </label>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    placeholder="Optional executive authorization remarks or mandatory rejection reason..."
+                    value={ceoRemarks}
+                    onChange={(e) => setCeoRemarks(e.target.value)}
+                    style={{ width: "100%", padding: 8, fontSize: 12 }}
+                  />
+                </div>
 
-            {/* Action Buttons */}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button
-                type="button"
-                onClick={() => setShowCEOReviewModal(false)}
-                style={{
-                  background: "#f0f4f8",
-                  border: "1px solid #ccc",
-                  borderRadius: 6,
-                  padding: "9px 16px",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handlePOApproval(selectedPOForCEO.id, "ceo_reject", ceoRemarks)}
-                style={{
-                  background: "#dc2626",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "9px 18px",
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: loading ? "not-allowed" : "pointer",
-                }}
-              >
-                ✕ Reject PO
-              </button>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handlePOApproval(selectedPOForCEO.id, "ceo_approve", ceoRemarks)}
-                style={{
-                  background: "#16a34a",
-                  color: "#fff",
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "9px 24px",
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: loading ? "not-allowed" : "pointer",
-                  boxShadow: "0 2px 4px rgba(22,163,74,0.3)",
-                }}
-              >
-                👑 ✓ Authorize &amp; Approve PO (CEO &amp; MD)
-              </button>
-            </div>
+                {/* Action Buttons */}
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowCEOReviewModal(false)}
+                    style={{
+                      background: "#f0f4f8",
+                      border: "1px solid #ccc",
+                      borderRadius: 6,
+                      padding: "9px 16px",
+                      cursor: "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handlePOApproval(selectedPOForCEO.id, "ceo_reject", ceoRemarks)}
+                    style={{
+                      background: "#dc2626",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "9px 18px",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: loading ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    ✕ Reject PO
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handlePOApproval(selectedPOForCEO.id, "ceo_approve", ceoRemarks)}
+                    style={{
+                      background: "#16a34a",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "9px 24px",
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: loading ? "not-allowed" : "pointer",
+                      boxShadow: "0 2px 4px rgba(22,163,74,0.3)",
+                    }}
+                  >
+                    👑 ✓ Authorize &amp; Approve PO (CEO &amp; MD)
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {selectedPOForCEO.ceo_remarks && (
+                  <div style={{ marginBottom: 16, padding: "8px 12px", background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 6, fontSize: 12 }}>
+                    <strong>CEO Remarks:</strong> {selectedPOForCEO.ceo_remarks}
+                  </div>
+                )}
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowCEOReviewModal(false)}
+                    style={{
+                      background: "#1e4e5c",
+                      color: "#fff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "9px 20px",
+                      cursor: "pointer",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
