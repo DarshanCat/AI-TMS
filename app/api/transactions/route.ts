@@ -155,6 +155,22 @@ export async function POST(req: Request) {
             console.error("Error updating expected_life for inward tool:", updateErr);
           }
         }
+        const inwardLoc = (txn as any).loc;
+        if (txn.type === "INWARD" && inwardLoc && String(inwardLoc).trim()) {
+          const cleanLoc = String(inwardLoc).trim();
+          try {
+            await query(
+              "UPDATE tool_master SET storage_location = $1, updated_at = NOW() WHERE tool_id = $2",
+              [cleanLoc, toolId]
+            );
+            await query(
+              "UPDATE tool_inventory SET loc = $1, updated_at = NOW() WHERE tool_id = $2",
+              [cleanLoc, toolId]
+            );
+          } catch (locErr) {
+            console.error("Error updating tool location on inward:", locErr);
+          }
+        }
 
         // Auto-recalculate Tool Category on ISSUE based on actual consumption
         if (txn.type === "ISSUE") {

@@ -95,7 +95,7 @@ export async function PATCH(req: Request) {
     }
 
     const body = await req.json();
-    const { id, action, custom_text } = body;
+    const { id, action, custom_text, storage_location } = body;
 
     if (!id || !action) {
       return NextResponse.json({ error: "Engraving ID and action are required." }, { status: 400 });
@@ -173,6 +173,7 @@ export async function PATCH(req: Request) {
       const qtyToAdd = item.qty;
       const ratedLife = Number(item.vendor_rated_life) || 0;
       const lifeUom = item.life_uom || "Meters";
+      const cleanLoc = storage_location ? String(storage_location).trim() : "";
 
       // 1. Update or Insert tool_inventory
       const existingInv = await queryOne(
@@ -187,26 +188,28 @@ export async function PATCH(req: Request) {
             avail = avail + $1,
             expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
             life_uom = COALESCE($3, life_uom),
+            loc = CASE WHEN $4 <> '' THEN $4 ELSE loc END,
             updated_at = NOW()
-          WHERE tool_id = $4
-        `, [qtyToAdd, ratedLife, lifeUom, item.tool_id]);
+          WHERE tool_id = $5
+        `, [qtyToAdd, ratedLife, lifeUom, cleanLoc, item.tool_id]);
       } else {
         await query(`
-          INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, created_at, updated_at)
-          VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, $4, NOW(), NOW())
-        `, [item.tool_id, qtyToAdd, ratedLife > 0 ? ratedLife : null, lifeUom]);
+          INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, loc, created_at, updated_at)
+          VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, $4, COALESCE(NULLIF($5, ''), 'VSPL store'), NOW(), NOW())
+        `, [item.tool_id, qtyToAdd, ratedLife > 0 ? ratedLife : null, lifeUom, cleanLoc]);
       }
 
-      // 2. Synchronize expected_life into tool_master if specified
-      if (ratedLife > 0) {
+      // 2. Synchronize expected_life & storage_location into tool_master if specified
+      if (ratedLife > 0 || cleanLoc) {
         await query(`
           UPDATE tool_master
           SET 
-            expected_life = $1,
+            expected_life = CASE WHEN $1 > 0 THEN $1 ELSE expected_life END,
             life_uom = COALESCE($2, life_uom),
+            storage_location = CASE WHEN $3 <> '' THEN $3 ELSE storage_location END,
             updated_at = NOW()
-          WHERE tool_id = $3
-        `, [ratedLife, lifeUom, item.tool_id]);
+          WHERE tool_id = $4
+        `, [ratedLife, lifeUom, cleanLoc, item.tool_id]);
       }
 
       // 3. Post INWARD audit transaction in tool_ledger

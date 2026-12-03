@@ -337,13 +337,14 @@ export default function InboxForms({ isReadOnly = false }: { isReadOnly?: boolea
         unit_price: r.vals["price"] ? Number(r.vals["price"]) : null,
         regrind_cost: r.vals["cost"] ? Number(r.vals["cost"]) : null,
         issued_by: header["issuedby"] ?? "",
+        loc: r.vals["loc"]?.trim() || "",
         rowKey: r.rowKey,
         ...(isNewTool
           ? {
               newTool: {
                 name: r.vals["name"].trim(),
                 type: r.vals["class"]?.trim() || "",
-                loc: "VSPL store",
+                loc: r.vals["loc"]?.trim() || "VSPL store",
                 typecode: r.vals["typecode"]?.trim() || "",
                 dia: r.vals["dia"] ? Number(r.vals["dia"]) : null,
                 length: r.vals["length"] ? Number(r.vals["length"]) : null,

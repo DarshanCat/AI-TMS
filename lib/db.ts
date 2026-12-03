@@ -14,8 +14,10 @@ export function getPool(): pg.Pool {
         password: (process.env.PGPASSWORD || "ZdLh4BmHtp9CjG4n78Ecxvks").trim(),
         database: dbName.trim(),
         host: `/cloudsql/${process.env.CLOUD_SQL_CONNECTION_NAME}`,
-        max: 10,
-        idleTimeoutMillis: 30000,
+        max: 15,
+        idleTimeoutMillis: 60000,
+        connectionTimeoutMillis: 10000,
+        keepAlive: true,
       });
     } else {
       pool = new Pool({
@@ -25,8 +27,10 @@ export function getPool(): pg.Pool {
         host: process.env.PGHOST || "34.93.139.131",
         port: Number(process.env.PGPORT) || 5432,
         ssl: { rejectUnauthorized: false },
-        max: 10,
-        idleTimeoutMillis: 30000,
+        max: 15,
+        idleTimeoutMillis: 60000,
+        connectionTimeoutMillis: 10000,
+        keepAlive: true,
       });
     }
   }

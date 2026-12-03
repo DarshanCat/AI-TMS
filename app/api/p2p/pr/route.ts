@@ -64,6 +64,7 @@ export async function GET(req: Request) {
       const prIds = prs.map((p: any) => p.id);
       const items = await query(
         `SELECT pri.id, pri.pr_id, pri.tool_id, pri.tool_name, pri.qty, pri.unit_price, pri.total_price, pri.notes,
+                pri.list_price, pri.discount_pct, pri.discounted_price, COALESCE(pri.uom, 'PCS') AS uom,
                 pri.is_new_tool, pri.category, pri.tool_type AS custom_tool_type, pri.brand AS custom_brand,
                 COALESCE(pri.tool_type, tm.type) AS tool_type, 
                 COALESCE(pri.brand, tm.brand) AS tool_brand, 
@@ -150,6 +151,10 @@ export async function POST(req: Request) {
       tool_id: string;
       tool_name: string;
       qty: number;
+      uom: string;
+      list_price: number;
+      discount_pct: number;
+      discounted_price: number;
       unit_price: number;
       total_price: number;
       notes: string;
@@ -168,7 +173,11 @@ export async function POST(req: Request) {
       let lineToolName = String(it.tool_name || "").trim();
       const isNewTool = Boolean(it.is_new_tool);
       const lineQty = Number(it.qty);
-      const lineUnitPrice = Number(it.unit_price || 0);
+      const lineUom = String(it.uom || "PCS").trim() || "PCS";
+      const rawListPrice = Number(it.list_price ?? it.unit_price ?? 0);
+      const lineDiscountPct = Math.max(0, Math.min(100, Number(it.discount_pct || 0)));
+      const netUnitPrice = Number((rawListPrice * (1 - lineDiscountPct / 100)).toFixed(2));
+      const lineUnitPrice = netUnitPrice > 0 ? netUnitPrice : Number(it.unit_price || 0);
       const lineNotes = String(it.notes || "").trim();
       const lineType = String(it.tool_type || it.type || "Solid Carbide").trim();
       const lineBrand = String(it.brand || vendorName || "").trim();
@@ -247,6 +256,10 @@ export async function POST(req: Request) {
         tool_id: masterTool.tool_id,
         tool_name: lineToolName || masterTool.name,
         qty: lineQty,
+        uom: lineUom,
+        list_price: rawListPrice,
+        discount_pct: lineDiscountPct,
+        discounted_price: lineUnitPrice,
         unit_price: lineUnitPrice,
         total_price: lineTotal,
         notes: lineNotes,
@@ -299,14 +312,18 @@ export async function POST(req: Request) {
     for (const item of processedItems) {
       await query(
         `INSERT INTO p2p_pr_items (
-          pr_id, tool_id, tool_name, qty, unit_price, total_price, notes,
-          is_new_tool, category, tool_type, brand
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          pr_id, tool_id, tool_name, qty, uom, list_price, discount_pct, discounted_price,
+          unit_price, total_price, notes, is_new_tool, category, tool_type, brand
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
         [
           prId,
           item.tool_id,
           item.tool_name,
           item.qty,
+          item.uom,
+          item.list_price,
+          item.discount_pct,
+          item.discounted_price,
           item.unit_price,
           item.total_price,
           item.notes,

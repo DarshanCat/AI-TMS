@@ -61,6 +61,9 @@ export interface PRLineItem {
   tool_name?: string;
   qty: number;
   uom?: string;
+  list_price?: number;
+  discount_pct?: number;
+  discounted_price?: number;
   unit_price: number;
   total_price?: number;
   notes?: string;
@@ -430,6 +433,10 @@ export default function P2PConsole({
     tool_id: string;
     tool_name: string;
     qty: number;
+    uom: string;
+    list_price: number;
+    discount_pct: number;
+    discounted_price: number;
     unit_price: number;
     notes: string;
     is_new_tool?: boolean;
@@ -444,6 +451,10 @@ export default function P2PConsole({
       tool_id: "",
       tool_name: "",
       qty: 1,
+      uom: "PCS",
+      list_price: 0,
+      discount_pct: 0,
+      discounted_price: 0,
       unit_price: 0,
       notes: "",
       is_new_tool: false,
@@ -534,6 +545,10 @@ export default function P2PConsole({
         tool_id: "",
         tool_name: "",
         qty: 1,
+        uom: "PCS",
+        list_price: 0,
+        discount_pct: 0,
+        discounted_price: 0,
         unit_price: 0,
         notes: "",
       },
@@ -716,25 +731,44 @@ export default function P2PConsole({
   const [qaCoatingCheck, setQaCoatingCheck] = useState("Pass");
   const [qaVisualCheck, setQaVisualCheck] = useState("Pass");
   const [qaRemarks, setQaRemarks] = useState("");
+  const [qaStorageLocation, setQaStorageLocation] = useState("VSPL store");
+  const [engravingLocations, setEngravingLocations] = useState<Record<number, string>>({});
 
-  // Refresh All Data
+  // Lazy-load Master Tools only when needed (PR/PO modal)
+  const ensureMasterToolsLoaded = () => {
+    if (masterToolOptions.length > 0) return;
+    fetch("/api/p2p/tools")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.tools) setMasterToolOptions(data.tools);
+      })
+      .catch((err) => console.error("Error loading master tools:", err));
+  };
+
+  // Refresh only data needed for the user's allowed tabs (faster load)
   const refreshData = async () => {
     setLoading(true);
     try {
+      const needPR = allowedTabs.includes("PR") || allowedTabs.includes("PO");
+      const needPO = allowedTabs.includes("PO") || allowedTabs.includes("GRN");
+      const needGRN = allowedTabs.includes("GRN") || allowedTabs.includes("QA");
+      const needQA = allowedTabs.includes("QA");
+      const needEng = allowedTabs.includes("ENGRAVING");
+
       const [prRes, poRes, grnRes, qaRes, engRes] = await Promise.all([
-        fetch("/api/p2p/pr"),
-        fetch("/api/p2p/po"),
-        fetch("/api/p2p/grn"),
-        fetch("/api/p2p/qa"),
-        fetch("/api/p2p/engraving"),
+        needPR ? fetch("/api/p2p/pr") : Promise.resolve(null),
+        needPO ? fetch("/api/p2p/po") : Promise.resolve(null),
+        needGRN ? fetch("/api/p2p/grn") : Promise.resolve(null),
+        needQA ? fetch("/api/p2p/qa") : Promise.resolve(null),
+        needEng ? fetch("/api/p2p/engraving") : Promise.resolve(null),
       ]);
 
       const [prData, poData, grnData, qaData, engData] = await Promise.all([
-        prRes.json(),
-        poRes.json(),
-        grnRes.json(),
-        qaRes.json(),
-        engRes.json(),
+        prRes ? prRes.json() : Promise.resolve({}),
+        poRes ? poRes.json() : Promise.resolve({}),
+        grnRes ? grnRes.json() : Promise.resolve({}),
+        qaRes ? qaRes.json() : Promise.resolve({}),
+        engRes ? engRes.json() : Promise.resolve({}),
       ]);
 
       if (prData.prs) setPrs(prData.prs);
@@ -752,13 +786,7 @@ export default function P2PConsole({
 
   useEffect(() => {
     refreshData();
-    fetch("/api/p2p/tools")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.tools) setMasterToolOptions(data.tools);
-      })
-      .catch((err) => console.error("Error loading master tools:", err));
-  }, []);
+  }, [effectiveRole]);
 
   // Auto-focus target PO from notification link
   useEffect(() => {
@@ -854,6 +882,10 @@ export default function P2PConsole({
         tool_id: "",
         tool_name: "",
         qty: 1,
+        uom: "PCS",
+        list_price: 0,
+        discount_pct: 0,
+        discounted_price: 0,
         unit_price: 0,
         notes: "",
         is_new_tool: isNew,
@@ -870,6 +902,25 @@ export default function P2PConsole({
     setPrLines((prev) => {
       const updated = [...prev];
       (updated[index] as any)[field] = value;
+      return updated;
+    });
+  };
+
+  const updatePRLineCommercials = (
+    index: number,
+    patch: { list_price?: number; discount_pct?: number; qty?: number }
+  ) => {
+    setPrLines((prev) => {
+      const updated = [...prev];
+      const item = { ...updated[index], ...patch };
+      const rawList = Number(item.list_price || 0);
+      const discPct = Math.max(0, Math.min(100, Number(item.discount_pct || 0)));
+      const netPrice = Number((rawList * (1 - discPct / 100)).toFixed(2));
+      item.list_price = rawList;
+      item.discount_pct = discPct;
+      item.discounted_price = netPrice;
+      item.unit_price = netPrice;
+      updated[index] = item;
       return updated;
     });
   };
@@ -894,6 +945,10 @@ export default function P2PConsole({
         tool_id: "",
         tool_name: "",
         qty: 1,
+        uom: "PCS",
+        list_price: 0,
+        discount_pct: 0,
+        discounted_price: 0,
         unit_price: 0,
         notes: "",
         is_new_tool: false,
@@ -967,7 +1022,11 @@ export default function P2PConsole({
             expected_life: line.expected_life ? Number(line.expected_life) : 60,
             max_regrind: line.max_regrind !== undefined && line.max_regrind !== null ? Number(line.max_regrind) : 2,
             qty: Number(line.qty) || 1,
-            unit_price: Number(line.unit_price) || 0,
+            uom: line.uom || "PCS",
+            list_price: Number(line.list_price || line.unit_price) || 0,
+            discount_pct: Number(line.discount_pct) || 0,
+            discounted_price: Number(line.discounted_price || line.unit_price) || 0,
+            unit_price: Number(line.discounted_price || line.unit_price) || 0,
             notes: line.notes.trim(),
           })),
         }),
@@ -1120,6 +1179,7 @@ export default function P2PConsole({
 
   // Open PO modal from approved PR (Accounts team)
   const startPOFromPR = (pr: PRItem) => {
+    ensureMasterToolsLoaded();
     setRevisingPo(null);
     setPoPrId(pr.id);
     setPoVendorName(pr.vendor_name || pr.default_vendor || "");
@@ -1139,7 +1199,9 @@ export default function P2PConsole({
       setPoLines(
         pr.items.map((it, idx) => {
           const qty = Number(it.qty) || 1;
-          const price = Number(it.unit_price) || 0;
+          const listP = Number(it.list_price || it.unit_price) || 0;
+          const discPct = Number(it.discount_pct) || 0;
+          const netP = Number(it.discounted_price || (listP * (1 - discPct / 100)) || it.unit_price) || 0;
           return {
             lineId: "line-" + Date.now() + "-" + idx,
             pr_id: pr.id,
@@ -1148,12 +1210,12 @@ export default function P2PConsole({
             tool_name: it.tool_name || it.tool_id,
             qty,
             uom: it.uom || "PCS",
-            list_price: price,
-            discount_pct: 0,
-            discounted_price: price,
-            taxable_amount: Number((qty * price).toFixed(2)),
-            unit_price: price,
-            total_price: Number((qty * price).toFixed(2)),
+            list_price: listP,
+            discount_pct: discPct,
+            discounted_price: netP,
+            taxable_amount: Number((qty * netP).toFixed(2)),
+            unit_price: netP,
+            total_price: Number((qty * netP).toFixed(2)),
             vendor_rated_life: 60,
             life_uom: "Meters",
             notes: it.notes || pr.reason || "",
@@ -1630,6 +1692,7 @@ export default function P2PConsole({
     setQaGrnId(grn.id);
     setQaAcceptedQty(grn.received_qty);
     setQaRejectedQty(0);
+    setQaStorageLocation(grn.tool_loc || "VSPL store");
     setShowQAModal(true);
   };
 
@@ -1656,6 +1719,7 @@ export default function P2PConsole({
           coating_check: qaCoatingCheck,
           visual_check: qaVisualCheck,
           qa_remarks: qaRemarks,
+          storage_location: qaStorageLocation.trim(),
         }),
       });
       const data = await res.json();
@@ -1677,14 +1741,18 @@ export default function P2PConsole({
   };
 
   // Engineer / Manager Engraving & Master Inward
-  const handleEngravingAction = async (id: number, action: "mark_engraved" | "commit_to_master") => {
+  const handleEngravingAction = async (id: number, action: "mark_engraved" | "commit_to_master", storageLoc?: string) => {
     setLoading(true);
     setMsg(null);
     try {
       const res = await fetch("/api/p2p/engraving", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, action }),
+        body: JSON.stringify({
+          id,
+          action,
+          ...(action === "commit_to_master" && storageLoc ? { storage_location: storageLoc.trim() } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Action failed");
@@ -1761,6 +1829,7 @@ export default function P2PConsole({
             <button
               onClick={() => {
                 resetPRForm();
+                ensureMasterToolsLoaded();
                 setShowPRModal(true);
               }}
               style={{
@@ -2282,7 +2351,8 @@ export default function P2PConsole({
                   <button
                     onClick={() => {
                       restorePRDraft();
-                      setShowPRModal(true);
+                      ensureMasterToolsLoaded();
+                setShowPRModal(true);
                     }}
                     className="btn"
                     style={{
@@ -2305,7 +2375,8 @@ export default function P2PConsole({
                     } else {
                       resetPRForm();
                     }
-                    setShowPRModal(true);
+                    ensureMasterToolsLoaded();
+                setShowPRModal(true);
                   }}
                   className="btn"
                   style={{ fontSize: 12, padding: "6px 14px", fontWeight: 700 }}
@@ -2866,7 +2937,9 @@ export default function P2PConsole({
                                         <th style={{ padding: "6px 8px", textAlign: "left" }}>Tool ID &amp; Description</th>
                                         <th style={{ padding: "6px 8px", textAlign: "center", width: 80 }}>Category</th>
                                         <th style={{ padding: "6px 8px", textAlign: "center", width: 90 }}>Qty &amp; UOM</th>
-                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 110 }}>Unit Price (₹)</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 100 }}>List Price (₹)</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 80 }}>Disc %</th>
+                                        <th style={{ padding: "6px 8px", textAlign: "right", width: 110 }}>Net Price (₹)</th>
                                         <th style={{ padding: "6px 8px", textAlign: "right", width: 120 }}>Total (₹)</th>
                                       </tr>
                                     </thead>
@@ -2877,13 +2950,18 @@ export default function P2PConsole({
                                           tool_name: pr.tool_name,
                                           qty: pr.qty,
                                           uom: "PCS",
+                                          list_price: pr.default_price || 0,
+                                          discount_pct: 0,
+                                          discounted_price: pr.default_price || 0,
                                           unit_price: pr.default_price || 0,
                                           total_price: (pr.qty || 1) * (pr.default_price || 0),
                                           category: "B",
                                         }
                                       ]).map((it, idx) => {
                                         const lineQty = Number(it.qty) || 1;
-                                        const linePrice = Number(it.unit_price) || 0;
+                                        const rawList = Number(it.list_price || it.unit_price) || 0;
+                                        const discPct = Number(it.discount_pct) || 0;
+                                        const linePrice = Number(it.discounted_price || it.unit_price) || 0;
                                         const lineTotal = Number(it.total_price) || (lineQty * linePrice);
                                         return (
                                           <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9", background: idx % 2 === 1 ? "#fafafa" : "#ffffff" }}>
@@ -2906,6 +2984,12 @@ export default function P2PConsole({
                                             </td>
                                             <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 700 }}>
                                               {lineQty} {it.uom || "PCS"}
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "right", fontFamily: "var(--mono)" }}>
+                                              ₹{rawList.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                                            </td>
+                                            <td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, color: discPct > 0 ? "#16a34a" : "#94a3b8" }}>
+                                              {discPct > 0 ? `-${discPct}%` : "—"}
                                             </td>
                                             <td style={{ padding: "6px 8px", textAlign: "right", fontFamily: "var(--mono)" }}>
                                               ₹{linePrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
@@ -3849,22 +3933,41 @@ export default function P2PConsole({
                                 )}
 
                                 {eng.status === "ENGRAVED" && canEngrave && (
-                                  <button
-                                    onClick={() => handleEngravingAction(eng.id, "commit_to_master")}
-                                    style={{
-                                      background: "#1f6a4a",
-                                      color: "#fff",
-                                      border: "none",
-                                      borderRadius: 4,
-                                      padding: "6px 14px",
-                                      fontSize: 12,
-                                      fontWeight: 700,
-                                      cursor: "pointer",
-                                      boxShadow: "0 2px 4px rgba(31,106,74,0.3)",
-                                    }}
-                                  >
-                                    ✅ Add to Tool Master &amp; Inventory
-                                  </button>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      placeholder="Rack / Bin Location"
+                                      value={engravingLocations[eng.id] ?? eng.storage_loc ?? "VSPL store"}
+                                      onChange={(e) =>
+                                        setEngravingLocations((prev) => ({ ...prev, [eng.id]: e.target.value }))
+                                      }
+                                      style={{ width: 135, padding: "5px 8px", fontSize: 11 }}
+                                      title="Enter permanent Tool Storage Location before inwarding to Tool Master"
+                                    />
+                                    <button
+                                      onClick={() =>
+                                        handleEngravingAction(
+                                          eng.id,
+                                          "commit_to_master",
+                                          engravingLocations[eng.id] ?? eng.storage_loc ?? "VSPL store"
+                                        )
+                                      }
+                                      style={{
+                                        background: "#1f6a4a",
+                                        color: "#fff",
+                                        border: "none",
+                                        borderRadius: 4,
+                                        padding: "6px 14px",
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        boxShadow: "0 2px 4px rgba(31,106,74,0.3)",
+                                      }}
+                                    >
+                                      ✅ Add to Tool Master &amp; Inventory
+                                    </button>
+                                  </div>
                                 )}
 
                                 {eng.status === "ADDED_TO_MASTER" && (
@@ -4169,16 +4272,20 @@ export default function P2PConsole({
                     <thead>
                       <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
                         <th style={{ padding: "8px 10px", width: "4%" }}>#</th>
-                        <th style={{ padding: "8px 10px", width: "44%" }}>Tool Identification &amp; Technical Specs *</th>
-                        <th style={{ padding: "8px 10px", width: "12%" }}>Req Qty *</th>
-                        <th style={{ padding: "8px 10px", width: "16%" }}>Pricing / Unit (₹) *</th>
-                        <th style={{ padding: "8px 10px", width: "16%", textAlign: "right" }}>Subtotal (₹)</th>
-                        <th style={{ padding: "8px 10px", width: "8%", textAlign: "center" }}></th>
+                        <th style={{ padding: "8px 10px", width: "36%" }}>Tool Identification &amp; Technical Specs *</th>
+                        <th style={{ padding: "8px 10px", width: "10%" }}>Req Qty *</th>
+                        <th style={{ padding: "8px 10px", width: "15%" }}>List Price (₹) *</th>
+                        <th style={{ padding: "8px 10px", width: "13%" }}>Disc % / Net</th>
+                        <th style={{ padding: "8px 10px", width: "15%", textAlign: "right" }}>Subtotal (₹)</th>
+                        <th style={{ padding: "8px 10px", width: "7%", textAlign: "center" }}></th>
                       </tr>
                     </thead>
                     <tbody>
                       {prLines.map((line, idx) => {
-                        const lineSubtotal = (Number(line.qty) || 0) * (Number(line.unit_price) || 0);
+                        const rawListP = Number(line.list_price || line.unit_price || 0);
+                        const discPct = Number(line.discount_pct || 0);
+                        const netUnitP = Number(line.discounted_price ?? (rawListP * (1 - discPct / 100)));
+                        const lineSubtotal = (Number(line.qty) || 0) * netUnitP;
                         const matchedTool = masterToolOptions.find(
                           (m) => m.tool_id.toLowerCase() === line.tool_id.toLowerCase()
                         );
@@ -4297,8 +4404,8 @@ export default function P2PConsole({
                                         if (matched.category) updatePRLine(idx, "category", matched.category);
                                         if (matched.type) updatePRLine(idx, "tool_type", matched.type);
                                         if (matched.brand) updatePRLine(idx, "brand", matched.brand);
-                                        if (!line.unit_price && matched.default_price) {
-                                          updatePRLine(idx, "unit_price", matched.default_price);
+                                        if (!line.list_price && !line.unit_price && matched.default_price) {
+                                          updatePRLineCommercials(idx, { list_price: matched.default_price });
                                         }
                                         if (!prVendorName && matched.default_vendor) {
                                           setPrVendorName(matched.default_vendor);
@@ -4370,11 +4477,30 @@ export default function P2PConsole({
                                 min="0"
                                 className="input"
                                 placeholder="0.00"
-                                value={line.unit_price}
-                                onChange={(e) => updatePRLine(idx, "unit_price", parseFloat(e.target.value) || 0)}
+                                value={line.list_price || line.unit_price || ""}
+                                onChange={(e) => updatePRLineCommercials(idx, { list_price: parseFloat(e.target.value) || 0 })}
                                 style={{ padding: "6px 8px", fontSize: 12 }}
                                 required
                               />
+                            </td>
+                            <td style={{ padding: "8px 10px", verticalAlign: "top" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  className="input"
+                                  placeholder="0"
+                                  value={line.discount_pct || ""}
+                                  onChange={(e) => updatePRLineCommercials(idx, { discount_pct: parseFloat(e.target.value) || 0 })}
+                                  style={{ padding: "6px 4px", fontSize: 11, width: 52 }}
+                                />
+                                <span style={{ fontSize: 11, color: "#64748b" }}>%</span>
+                              </div>
+                              <div style={{ fontSize: 10, color: "#0f766e", fontWeight: 600, marginTop: 3 }}>
+                                Net: ₹{netUnitP.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </div>
                             </td>
                             <td style={{ padding: "8px 10px", textAlign: "right", fontWeight: 700, color: "#0f766e", verticalAlign: "top" }}>
                               ₹{lineSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
@@ -4405,29 +4531,40 @@ export default function P2PConsole({
                 </div>
 
                 {/* Grand Total Estimated Requisition Value Card */}
-                <div
-                  style={{
-                    background: "#f0fdf4",
-                    border: "1px solid #bbf7d0",
-                    borderRadius: 6,
-                    padding: "10px 16px",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginTop: 10,
-                  }}
-                >
-                  <div style={{ fontSize: 12, color: "#166534" }}>
-                    Total Lines: <strong>{prLines.length}</strong> | Total Requisition Quantity:{" "}
-                    <strong>{prLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}</strong> pcs
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
-                    Grand Total Estimated Value: ₹
-                    {prLines
-                      .reduce((sum, l) => sum + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0)
-                      .toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                  </div>
-                </div>
+                {(() => {
+                  const prGross = prLines.reduce((sum, l) => sum + (Number(l.qty) || 0) * Number(l.list_price || l.unit_price || 0), 0);
+                  const prNet = prLines.reduce((sum, l) => sum + (Number(l.qty) || 0) * Number(l.discounted_price ?? l.unit_price ?? 0), 0);
+                  const prDisc = Math.max(0, prGross - prNet);
+                  return (
+                    <div
+                      style={{
+                        background: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        borderRadius: 6,
+                        padding: "10px 16px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 8,
+                        marginTop: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: 12, color: "#166534" }}>
+                        Total Lines: <strong>{prLines.length}</strong> | Total Qty:{" "}
+                        <strong>{prLines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}</strong> pcs
+                        {prDisc > 0 && (
+                          <span style={{ marginLeft: 10, color: "#15803d" }}>
+                            (Gross: ₹{prGross.toLocaleString("en-IN", { minimumFractionDigits: 2 })} · Saved: -₹{prDisc.toLocaleString("en-IN", { minimumFractionDigits: 2 })})
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>
+                        Grand Total Estimated Value: ₹{prNet.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* SECTION 3: Detailed Technical Specifications & Notes */}
@@ -5034,21 +5171,10 @@ export default function P2PConsole({
                               />
                             </td>
                             <td style={{ padding: "8px 8px" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                                <input
-                                  type="number"
-                                  step="0.1"
-                                  min="0"
-                                  max="100"
-                                  className="input"
-                                  value={line.discount_pct || ""}
-                                  onChange={(e) => updatePOLineCommercials(idx, { discount_pct: parseFloat(e.target.value) || 0 })}
-                                  placeholder="0"
-                                  style={{ padding: "6px 4px", fontSize: 11, width: 50 }}
-                                />
-                                <span style={{ fontSize: 11, color: "#64748b" }}>%</span>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: discPct > 0 ? "#16a34a" : "#64748b" }}>
+                                {discPct > 0 ? `-${discPct}% (From PR)` : "0% (From PR)"}
                               </div>
-                              <div style={{ fontSize: 10, color: "#475569", marginTop: 3 }}>
+                              <div style={{ fontSize: 11, color: "#0f766e", fontWeight: 700, marginTop: 2 }}>
                                 Net: ₹{discPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                               </div>
                             </td>
@@ -7063,6 +7189,19 @@ export default function P2PConsole({
                     onChange={(e) => setQaRejectedQty(parseInt(e.target.value, 10) || 0)}
                   />
                 </div>
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, display: "block", marginBottom: 4 }}>
+                  Tool Storage Location (Rack / Bin)
+                </label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="e.g. Rack A-01, Bin 7-D, VSPL store"
+                  value={qaStorageLocation}
+                  onChange={(e) => setQaStorageLocation(e.target.value)}
+                />
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>

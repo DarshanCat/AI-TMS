@@ -132,7 +132,8 @@ export async function POST(req: Request) {
       length_measured,
       coating_check = "Pass",
       visual_check = "Pass",
-      qa_remarks
+      qa_remarks,
+      storage_location
     } = body;
 
     if (!grn_id) {
@@ -257,6 +258,7 @@ export async function POST(req: Request) {
         // Inserts have no shank to engrave: directly commit to Tool Master & Inventory
         autoCommittedToStock = true;
         const ratedLife = Number(grn.vendor_rated_life) || 0;
+        const cleanLoc = storage_location ? String(storage_location).trim() : "";
 
         // 5a. Update or insert tool_inventory
         const existingInv = await queryOne(
@@ -269,23 +271,27 @@ export async function POST(req: Request) {
             SET 
               avail = avail + $1,
               expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
+              loc = CASE WHEN $3 <> '' THEN $3 ELSE loc END,
               updated_at = NOW()
-            WHERE tool_id = $3
-          `, [aQty, ratedLife, grn.tool_id]);
+            WHERE tool_id = $4
+          `, [aQty, ratedLife, cleanLoc, grn.tool_id]);
         } else {
           await query(`
-            INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, created_at, updated_at)
-            VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, 'Meters', NOW(), NOW())
-          `, [grn.tool_id, aQty, ratedLife > 0 ? ratedLife : null]);
+            INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, loc, created_at, updated_at)
+            VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, 'Meters', COALESCE(NULLIF($4, ''), 'VSPL store'), NOW(), NOW())
+          `, [grn.tool_id, aQty, ratedLife > 0 ? ratedLife : null, cleanLoc]);
         }
 
-        // 5b. Update expected_life in tool_master if provided
-        if (ratedLife > 0) {
+        // 5b. Update expected_life & storage_location in tool_master if provided
+        if (ratedLife > 0 || cleanLoc) {
           await query(`
             UPDATE tool_master
-            SET expected_life = $1, updated_at = NOW()
-            WHERE tool_id = $2
-          `, [ratedLife, grn.tool_id]);
+            SET
+              expected_life = CASE WHEN $1 > 0 THEN $1 ELSE expected_life END,
+              storage_location = CASE WHEN $2 <> '' THEN $2 ELSE storage_location END,
+              updated_at = NOW()
+            WHERE tool_id = $3
+          `, [ratedLife, cleanLoc, grn.tool_id]);
         }
 
         // 5c. Post INWARD audit transaction in tool_ledger

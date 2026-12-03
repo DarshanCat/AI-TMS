@@ -40,6 +40,7 @@ export const LOGS: LogSpec[] = [
       { key: "grn", label: "Invoice / GRN", type: "text", scope: "header", maps: "dc" },
       { key: "price", label: "Unit Price", type: "number", scope: "row" },
       { key: "brand", label: "Brand", type: "text", scope: "row" },
+      { key: "loc", label: "Tool Location", type: "text", scope: "row", placeholder: "e.g. Rack A-01, Bin 7-D" },
       { key: "person", label: "Received By", type: "text", scope: "header", maps: "person" },
       { key: "remarks", label: "Remarks", type: "text", scope: "row" },
     ],
