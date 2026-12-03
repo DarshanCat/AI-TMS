@@ -104,6 +104,9 @@ interface PRItem {
   quotation_no?: string | null;
   quotation_date?: string | null;
   total_estimated_value?: number;
+  po_no?: string | null;
+  po_status?: string | null;
+  po_ceo_approved_by?: string | null;
   items?: PRLineItem[];
 }
 
@@ -2752,6 +2755,54 @@ export default function P2PConsole({
                             {pr.approved_by && (
                               <div style={{ fontSize: 10, color: "#64748b", marginTop: 3 }}>
                                 Approved by: <strong>{pr.approved_by}</strong>
+                              </div>
+                            )}
+                            {pr.po_no && (
+                              <div style={{ marginTop: 4 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("PO")}
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    cursor: "pointer",
+                                    border: "1px solid",
+                                    background:
+                                      pr.po_status === "PENDING_CEO_APPROVAL"
+                                        ? "#fffbeb"
+                                        : ["REJECTED_BY_CEO", "CANCELLED"].includes(pr.po_status || "")
+                                        ? "#fef2f2"
+                                        : "#f0fdf4",
+                                    color:
+                                      pr.po_status === "PENDING_CEO_APPROVAL"
+                                        ? "#b45309"
+                                        : ["REJECTED_BY_CEO", "CANCELLED"].includes(pr.po_status || "")
+                                        ? "#b91c1c"
+                                        : "#15803d",
+                                    borderColor:
+                                      pr.po_status === "PENDING_CEO_APPROVAL"
+                                        ? "#fde68a"
+                                        : ["REJECTED_BY_CEO", "CANCELLED"].includes(pr.po_status || "")
+                                        ? "#fecaca"
+                                        : "#bbf7d0",
+                                  }}
+                                  title="Click to open Purchase Orders tab"
+                                >
+                                  {pr.po_no} ·{" "}
+                                  {pr.po_status === "PENDING_CEO_APPROVAL"
+                                    ? "⏳ Pending CEO"
+                                    : pr.po_status === "APPROVED_BY_CEO"
+                                    ? "✅ CEO Approved"
+                                    : pr.po_status === "PLACED"
+                                    ? "✅ Placed"
+                                    : pr.po_status === "RECEIVED"
+                                    ? "✅ Received"
+                                    : pr.po_status === "REJECTED_BY_CEO"
+                                    ? "❌ PO Rejected"
+                                    : pr.po_status}
+                                </button>
                               </div>
                             )}
                           </td>

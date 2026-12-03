@@ -43,10 +43,20 @@ export async function GET(req: Request) {
         tm.unit_price AS default_price,
         tm.expected_life,
         COALESCE(ti.avail, 0)::int AS current_avail,
-        COALESCE(ti.inuse, 0)::int AS current_inuse
+        COALESCE(ti.inuse, 0)::int AS current_inuse,
+        po_link.po_no,
+        po_link.po_status,
+        po_link.po_ceo_approved_by
       FROM p2p_pr pr
       LEFT JOIN tool_master tm ON LOWER(TRIM(pr.tool_id)) = LOWER(TRIM(tm.tool_id))
       LEFT JOIN tool_inventory ti ON LOWER(TRIM(pr.tool_id)) = LOWER(TRIM(ti.tool_id))
+      LEFT JOIN LATERAL (
+        SELECT po.po_no, po.status AS po_status, po.ceo_approved_by AS po_ceo_approved_by
+        FROM p2p_po po
+        WHERE po.pr_id = pr.id
+        ORDER BY po.id DESC
+        LIMIT 1
+      ) po_link ON TRUE
     `;
 
     const params: any[] = [];

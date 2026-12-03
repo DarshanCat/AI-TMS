@@ -200,7 +200,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "230px 1fr", minHeight: "100vh" }}>
-      <aside style={{ background: "var(--steel-dark)", color: "#c9d6da", display: "flex", flexDirection: "column" }}>
+      <aside style={{ background: "var(--steel-dark)", color: "#c9d6da", display: "flex", flexDirection: "column", position: "sticky", top: 0, height: "100vh", overflow: "hidden" }}>
         <div style={{ padding: "18px 18px 14px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ fontWeight: 800, color: "#fff", fontSize: 16, letterSpacing: "0.02em" }}>AI-TMS</div>
@@ -253,7 +253,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       </aside>
 
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <header style={{ height: 52, borderBottom: "1px solid var(--line)", background: "var(--panel)", display: "flex", alignItems: "center", padding: "0 24px" }}>
+        <header style={{ height: 52, borderBottom: "1px solid var(--line)", background: "var(--panel)", display: "flex", alignItems: "center", padding: "0 24px", position: "sticky", top: 0, zIndex: 30 }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: "var(--ink-soft)" }}>
             Tool Management System · {isSuperAdmin ? "Super Administrator Console" : isAdmin ? "Tool Engineering & Ops Console" : isCEO ? "Executive Management Console" : isPlantHead ? "Plant Operations & Approvals Console" : isAccounts ? "Accounts & Commercial Console" : isStores ? "Stores Goods Receipt (GRN) Console" : isViewer ? "Executive Viewer Workspace (Full Visibility)" : "Shop Floor Entry Workspace"}
           </div>
