@@ -164,10 +164,10 @@ export async function PATCH(req: Request) {
       });
     }
 
-    // Action 2: Add to Tool Master & Inventory (Commit)
+    // Action 2: Register in Tool Master (stock is inwarded separately via Tool Entries Log -> Inward)
     if (action === "commit_to_master") {
       if (item.is_added_to_inventory) {
-        return NextResponse.json({ error: "This batch has already been committed to Tool Master and Inventory." }, { status: 400 });
+        return NextResponse.json({ error: "This batch has already been registered in Tool Master." }, { status: 400 });
       }
 
       const qtyToAdd = item.qty;
@@ -175,7 +175,7 @@ export async function PATCH(req: Request) {
       const lifeUom = item.life_uom || "Meters";
       const cleanLoc = storage_location ? String(storage_location).trim() : "";
 
-      // 1. Update or Insert tool_inventory (no 'damaged' or 'created_at' columns in tool_inventory)
+      // 1. Ensure tool_inventory row exists and sync metadata/location (DO NOT increment avail/owned — inwarded via Tool Entries Log)
       const masterToolInfo = await queryOne<{ name: string; type: string; storage_location: string }>(
         "SELECT name, type, storage_location FROM tool_master WHERE tool_id = $1",
         [item.tool_id]
@@ -189,15 +189,12 @@ export async function PATCH(req: Request) {
         await query(`
           UPDATE tool_inventory
           SET 
-            avail = COALESCE(avail, 0) + $1,
-            owned = COALESCE(owned, 0) + $1,
-            status = 'Available',
-            expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
-            life_uom = COALESCE($3, life_uom),
-            loc = CASE WHEN $4 <> '' THEN $4 ELSE loc END,
+            expected_life = CASE WHEN $1 > 0 THEN $1 ELSE expected_life END,
+            life_uom = COALESCE($2, life_uom),
+            loc = CASE WHEN $3 <> '' THEN $3 ELSE loc END,
             updated_at = NOW()
-          WHERE tool_id = $5
-        `, [qtyToAdd, ratedLife, lifeUom, cleanLoc, item.tool_id]);
+          WHERE tool_id = $4
+        `, [ratedLife, lifeUom, cleanLoc, item.tool_id]);
       } else {
         await query(`
           INSERT INTO tool_inventory (
@@ -207,15 +204,14 @@ export async function PATCH(req: Request) {
           )
           VALUES (
             $1, $2, $3, COALESCE(NULLIF($4, ''), 'VSPL store'), 'Available',
-            $5, 0, 0, 0, 0, 0, $5,
-            $6, $7, NOW()
+            0, 0, 0, 0, 0, 0, 0,
+            $5, $6, NOW()
           )
         `, [
           item.tool_id,
           masterToolInfo?.name || item.tool_id,
           masterToolInfo?.type || "Solid Carbide",
           cleanLoc || masterToolInfo?.storage_location || "VSPL store",
-          qtyToAdd,
           ratedLife > 0 ? ratedLife : null,
           lifeUom,
         ]);
@@ -234,54 +230,7 @@ export async function PATCH(req: Request) {
         `, [ratedLife, lifeUom, cleanLoc, item.tool_id]);
       }
 
-      // 3. Post INWARD audit transaction in tool_ledger
-      await query(`
-        INSERT INTO tool_ledger (
-          ts,
-          tool_id,
-          txn_type,
-          qty,
-          person,
-          machine,
-          tofrom,
-          dc,
-          condition,
-          life,
-          remarks,
-          po_no,
-          unit_price,
-          issued_by
-        )
-        VALUES (
-          NOW(),
-          $1,
-          'INWARD',
-          $2,
-          $3,
-          '',
-          $4,
-          $5,
-          'NEW',
-          $6,
-          $7,
-          $8,
-          $9,
-          $10
-        )
-      `, [
-        item.tool_id,
-        qtyToAdd,
-        operatorName,
-        item.vendor_name || "Vendor",
-        item.dc_no || item.invoice_no || `PO-${item.po_no}`,
-        ratedLife > 0 ? ratedLife : null,
-        `P2P Lifecycle Completed & Master Inwarded [PO #${item.po_no}, GRN #${item.grn_no}, QA #${item.qa_no}, ENG #${item.engraving_no}]`,
-        item.po_no,
-        item.unit_price || 0,
-        operatorName
-      ]);
-
-      // 4. Update p2p_engraving status to ADDED_TO_MASTER
+      // 3. Update p2p_engraving status to ADDED_TO_MASTER (ready for Tool Entries Log -> Inward)
       const finalized = await queryOne(`
         UPDATE p2p_engraving
         SET 
@@ -311,7 +260,7 @@ export async function PATCH(req: Request) {
 
       return NextResponse.json({
         ok: true,
-        message: `Successfully added ${qtyToAdd} units of ${item.tool_id} into Tool Master and Inventory! Avail stock incremented.`,
+        message: `${item.tool_id} registered in Tool Master (Location: ${cleanLoc || masterToolInfo?.storage_location || "VSPL store"}). Please inward ${qtyToAdd} pcs via Tool Entries (Log) → 1 · Inward.`,
         item: finalized
       });
     }

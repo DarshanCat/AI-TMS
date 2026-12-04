@@ -4109,14 +4109,14 @@ export default function P2PConsole({
                                         boxShadow: "0 2px 4px rgba(31,106,74,0.3)",
                                       }}
                                     >
-                                      ✅ Add to Tool Master &amp; Inventory
+                                      ✅ Register in Tool Master
                                     </button>
                                   </div>
                                 )}
 
                                 {eng.status === "ADDED_TO_MASTER" && (
                                   <span style={{ color: "#1f6a4a", fontWeight: 700, fontSize: 12 }}>
-                                    ✓ In Stock (Avail: {eng.current_avail})
+                                    ✓ Registered in Master (Inward via Tool Entries)
                                   </span>
                                 )}
                               </>
