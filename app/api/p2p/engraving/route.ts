@@ -175,7 +175,11 @@ export async function PATCH(req: Request) {
       const lifeUom = item.life_uom || "Meters";
       const cleanLoc = storage_location ? String(storage_location).trim() : "";
 
-      // 1. Update or Insert tool_inventory
+      // 1. Update or Insert tool_inventory (no 'damaged' or 'created_at' columns in tool_inventory)
+      const masterToolInfo = await queryOne<{ name: string; type: string; storage_location: string }>(
+        "SELECT name, type, storage_location FROM tool_master WHERE tool_id = $1",
+        [item.tool_id]
+      );
       const existingInv = await queryOne(
         "SELECT tool_id, avail, inuse FROM tool_inventory WHERE tool_id = $1",
         [item.tool_id]
@@ -185,7 +189,9 @@ export async function PATCH(req: Request) {
         await query(`
           UPDATE tool_inventory
           SET 
-            avail = avail + $1,
+            avail = COALESCE(avail, 0) + $1,
+            owned = COALESCE(owned, 0) + $1,
+            status = 'Available',
             expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
             life_uom = COALESCE($3, life_uom),
             loc = CASE WHEN $4 <> '' THEN $4 ELSE loc END,
@@ -194,9 +200,25 @@ export async function PATCH(req: Request) {
         `, [qtyToAdd, ratedLife, lifeUom, cleanLoc, item.tool_id]);
       } else {
         await query(`
-          INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, loc, created_at, updated_at)
-          VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, $4, COALESCE(NULLIF($5, ''), 'VSPL store'), NOW(), NOW())
-        `, [item.tool_id, qtyToAdd, ratedLife > 0 ? ratedLife : null, lifeUom, cleanLoc]);
+          INSERT INTO tool_inventory (
+            tool_id, name, type, loc, status,
+            avail, inuse, wregr, atregr, wscrap, scrap, owned,
+            expected_life, life_uom, updated_at
+          )
+          VALUES (
+            $1, $2, $3, COALESCE(NULLIF($4, ''), 'VSPL store'), 'Available',
+            $5, 0, 0, 0, 0, 0, $5,
+            $6, $7, NOW()
+          )
+        `, [
+          item.tool_id,
+          masterToolInfo?.name || item.tool_id,
+          masterToolInfo?.type || "Solid Carbide",
+          cleanLoc || masterToolInfo?.storage_location || "VSPL store",
+          qtyToAdd,
+          ratedLife > 0 ? ratedLife : null,
+          lifeUom,
+        ]);
       }
 
       // 2. Synchronize expected_life & storage_location into tool_master if specified

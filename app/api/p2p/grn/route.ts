@@ -45,6 +45,27 @@ export async function GET(req: Request) {
       `);
 
       const pendingPOs = pos.filter((p: any) => p.ordered_qty > p.total_received_qty);
+      if (pendingPOs.length > 0) {
+        const poIds = pendingPOs.map((p: any) => p.id);
+        const poItems = await query(
+          `SELECT poi.po_id, poi.tool_id, poi.tool_name, COALESCE(poi.tool_type, tm.type, 'Solid Carbide') AS tool_type, poi.qty AS ordered_qty, COALESCE(poi.uom, 'PCS') AS uom
+           FROM p2p_po_items poi
+           LEFT JOIN tool_master tm ON LOWER(TRIM(poi.tool_id)) = LOWER(TRIM(tm.tool_id))
+           WHERE poi.po_id = ANY($1::int[])
+           ORDER BY poi.id ASC`,
+          [poIds]
+        );
+        const poItemsMap: Record<number, any[]> = {};
+        for (const it of poItems) {
+          if (!poItemsMap[it.po_id]) poItemsMap[it.po_id] = [];
+          poItemsMap[it.po_id].push(it);
+        }
+        for (const p of pendingPOs) {
+          p.items = poItemsMap[p.id] && poItemsMap[p.id].length > 0
+            ? poItemsMap[p.id]
+            : [{ po_id: p.id, tool_id: p.tool_id, tool_name: p.tool_name, tool_type: p.tool_type, ordered_qty: p.ordered_qty, uom: "PCS" }];
+        }
+      }
       return NextResponse.json({ pendingPOs });
     }
 
@@ -92,6 +113,74 @@ export async function GET(req: Request) {
       ORDER BY grn.created_at DESC
     `);
 
+    if (grns.length > 0) {
+      const grnIds = grns.map((g: any) => g.id);
+      const poIds = Array.from(new Set(grns.map((g: any) => g.po_id).filter(Boolean)));
+      const [grnItems, poItems] = await Promise.all([
+        query(
+          `SELECT gi.*, COALESCE(gi.tool_type, tm.type, 'Solid Carbide') AS resolved_type, tm.storage_location AS tool_loc
+           FROM p2p_grn_items gi
+           LEFT JOIN tool_master tm ON LOWER(TRIM(gi.tool_id)) = LOWER(TRIM(tm.tool_id))
+           WHERE gi.grn_id = ANY($1::int[])
+           ORDER BY gi.id ASC`,
+          [grnIds]
+        ).catch(() => []),
+        poIds.length > 0
+          ? query(
+              `SELECT poi.po_id, poi.tool_id, poi.tool_name, COALESCE(poi.tool_type, tm.type, 'Solid Carbide') AS tool_type, poi.qty AS ordered_qty, tm.storage_location AS tool_loc
+               FROM p2p_po_items poi
+               LEFT JOIN tool_master tm ON LOWER(TRIM(poi.tool_id)) = LOWER(TRIM(tm.tool_id))
+               WHERE poi.po_id = ANY($1::int[])
+               ORDER BY poi.id ASC`,
+              [poIds]
+            ).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const grnItemsMap: Record<number, any[]> = {};
+      for (const it of grnItems) {
+        if (!grnItemsMap[it.grn_id]) grnItemsMap[it.grn_id] = [];
+        grnItemsMap[it.grn_id].push({
+          ...it,
+          tool_type: it.resolved_type || it.tool_type || "Solid Carbide",
+        });
+      }
+
+      const poItemsMap: Record<number, any[]> = {};
+      for (const it of poItems) {
+        if (!poItemsMap[it.po_id]) poItemsMap[it.po_id] = [];
+        poItemsMap[it.po_id].push(it);
+      }
+
+      for (const g of grns) {
+        if (grnItemsMap[g.id] && grnItemsMap[g.id].length > 0) {
+          g.items = grnItemsMap[g.id];
+        } else if (poItemsMap[g.po_id] && poItemsMap[g.po_id].length > 0) {
+          g.items = poItemsMap[g.po_id].map((pit: any) => ({
+            grn_id: g.id,
+            po_id: g.po_id,
+            tool_id: pit.tool_id,
+            tool_name: pit.tool_name,
+            tool_type: pit.tool_type,
+            ordered_qty: pit.ordered_qty,
+            received_qty: pit.ordered_qty,
+            tool_loc: pit.tool_loc,
+          }));
+        } else {
+          g.items = [{
+            grn_id: g.id,
+            po_id: g.po_id,
+            tool_id: g.tool_id,
+            tool_name: g.tool_name,
+            tool_type: g.tool_type,
+            ordered_qty: g.ordered_qty,
+            received_qty: g.received_qty,
+            tool_loc: g.tool_loc,
+          }];
+        }
+      }
+    }
+
     return NextResponse.json({ grns });
   } catch (err: any) {
     console.error("GET /api/p2p/grn error:", err);
@@ -116,12 +205,34 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const { po_id, dc_no, invoice_no, received_qty, remarks } = body;
+    const { po_id, dc_no, invoice_no, received_qty, remarks, items } = body;
 
     if (!po_id) {
       return NextResponse.json({ error: "Purchase Order (po_id) is required." }, { status: 400 });
     }
-    const rQty = parseInt(received_qty, 10);
+
+    const lineItemsInput: Array<{
+      tool_id: string;
+      tool_name?: string;
+      tool_type?: string;
+      ordered_qty?: number;
+      received_qty: number;
+    }> = Array.isArray(items) && items.length > 0
+      ? items
+          .map((it: any) => ({
+            tool_id: String(it.tool_id || "").trim(),
+            tool_name: String(it.tool_name || "").trim(),
+            tool_type: String(it.tool_type || "").trim(),
+            ordered_qty: parseInt(it.ordered_qty, 10) || 0,
+            received_qty: parseInt(it.received_qty, 10) || 0,
+          }))
+          .filter((it: any) => it.tool_id && it.received_qty > 0)
+      : [];
+
+    const rQty = lineItemsInput.length > 0
+      ? lineItemsInput.reduce((sum, it) => sum + it.received_qty, 0)
+      : parseInt(received_qty, 10);
+
     if (!rQty || rQty <= 0) {
       return NextResponse.json({ error: "Received quantity must be greater than 0." }, { status: 400 });
     }
@@ -198,6 +309,27 @@ export async function POST(req: Request) {
       user.name || user.email || "store_team",
       remarks ? String(remarks).trim() : null,
     ]);
+
+    // 3b. Insert per-tool GRN line items into p2p_grn_items
+    if (newGrn?.id) {
+      const itemsToInsert = lineItemsInput.length > 0
+        ? lineItemsInput
+        : [{
+            tool_id: po.tool_id,
+            tool_name: po.tool_id,
+            tool_type: "",
+            ordered_qty: po.ordered_qty,
+            received_qty: rQty,
+          }];
+
+      for (const item of itemsToInsert) {
+        await query(
+          `INSERT INTO p2p_grn_items (grn_id, po_id, tool_id, tool_name, tool_type, ordered_qty, received_qty)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [newGrn.id, po.id, item.tool_id, item.tool_name || item.tool_id, item.tool_type || "", item.ordered_qty || item.received_qty, item.received_qty]
+        );
+      }
+    }
 
     // 4. Update PO status
     const newTotalReceived = po.total_received_qty + rQty;

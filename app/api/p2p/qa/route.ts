@@ -230,139 +230,178 @@ export async function POST(req: Request) {
     // 4. Update GRN status
     await query("UPDATE p2p_grn SET status = 'QA_COMPLETED' WHERE id = $1", [grn.id]);
 
-    // 5. If accepted_qty > 0: Check if tool is an insert (inserts have no shank and bypass laser engraving)
+    // 5. If accepted_qty > 0: Route each GRN tool line (Insert -> direct stock; Tool -> laser engraving)
     let engravingRecord = null;
     let autoCommittedToStock = false;
 
     if (aQty > 0) {
-      // Check tool_master for tool type and name
-      const masterTool = await queryOne<{ tool_id: string; name: string; type: string }>(
-        "SELECT tool_id, name, type FROM tool_master WHERE tool_id = $1",
-        [grn.tool_id]
-      );
+      // Fetch per-tool items from p2p_grn_items, or fallback to p2p_po_items, or single grn.tool_id
+      let grnLines = await query<{ tool_id: string; tool_name: string; tool_type: string; received_qty: number }>(
+        "SELECT tool_id, tool_name, tool_type, received_qty FROM p2p_grn_items WHERE grn_id = $1 ORDER BY id ASC",
+        [grn.id]
+      ).catch(() => []);
 
-      const isInsert = Boolean(
-        masterTool?.type?.toLowerCase().includes("insert") ||
-        masterTool?.name?.toLowerCase().includes("insert") ||
-        grn.tool_id.toLowerCase().includes("insert")
-      );
+      if (grnLines.length === 0) {
+        const poLines = await query<{ tool_id: string; tool_name: string; tool_type: string; received_qty: number }>(
+          "SELECT tool_id, tool_name, tool_type, qty AS received_qty FROM p2p_po_items WHERE po_id = $1 ORDER BY id ASC",
+          [grn.po_id]
+        ).catch(() => []);
+        if (poLines.length > 0) {
+          grnLines = poLines;
+        }
+      }
 
+      if (grnLines.length === 0) {
+        grnLines = [{ tool_id: grn.tool_id, tool_name: grn.tool_id, tool_type: "", received_qty: aQty }];
+      }
+
+      // Allocate accepted qty across lines (if partial rejection, pro-rata / cap to aQty)
+      let remainingAccepted = aQty;
       const engCountRes = await queryOne(
         "SELECT COUNT(*) AS c FROM p2p_engraving WHERE engraving_no LIKE $1",
         [`ENG-${today}-%`]
       );
-      const engSeq = String(parseInt(engCountRes?.c || "0", 10) + 1).padStart(3, "0");
-      const engraving_no = `ENG-${today}-${engSeq}`;
+      let engSeqNum = parseInt(engCountRes?.c || "0", 10);
+      const poForLedger = await queryOne<{ po_no: string; vendor_name: string }>(
+        "SELECT po_no, vendor_name FROM p2p_po WHERE id = $1",
+        [grn.po_id]
+      );
+      const cleanLoc = storage_location ? String(storage_location).trim() : "";
 
-      if (isInsert) {
-        // Inserts have no shank to engrave: directly commit to Tool Master & Inventory
-        autoCommittedToStock = true;
-        const ratedLife = Number(grn.vendor_rated_life) || 0;
-        const cleanLoc = storage_location ? String(storage_location).trim() : "";
+      for (let idx = 0; idx < grnLines.length; idx++) {
+        if (remainingAccepted <= 0) break;
+        const line = grnLines[idx];
+        const lineQty = idx === grnLines.length - 1
+          ? remainingAccepted
+          : Math.min(remainingAccepted, Math.max(1, Number(line.received_qty) || 1));
+        remainingAccepted -= lineQty;
 
-        // 5a. Update or insert tool_inventory
-        const existingInv = await queryOne(
-          "SELECT tool_id, avail, inuse FROM tool_inventory WHERE tool_id = $1",
-          [grn.tool_id]
+        const masterTool = await queryOne<{ tool_id: string; name: string; type: string; storage_location: string }>(
+          "SELECT tool_id, name, type, storage_location FROM tool_master WHERE tool_id = $1",
+          [line.tool_id]
         );
-        if (existingInv) {
-          await query(`
-            UPDATE tool_inventory
-            SET 
-              avail = avail + $1,
-              expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
-              loc = CASE WHEN $3 <> '' THEN $3 ELSE loc END,
-              updated_at = NOW()
-            WHERE tool_id = $4
-          `, [aQty, ratedLife, cleanLoc, grn.tool_id]);
-        } else {
-          await query(`
-            INSERT INTO tool_inventory (tool_id, avail, inuse, damaged, wregr, atregr, wscrap, scrap, expected_life, life_uom, loc, created_at, updated_at)
-            VALUES ($1, $2, 0, 0, 0, 0, 0, 0, $3, 'Meters', COALESCE(NULLIF($4, ''), 'VSPL store'), NOW(), NOW())
-          `, [grn.tool_id, aQty, ratedLife > 0 ? ratedLife : null, cleanLoc]);
-        }
 
-        // 5b. Update expected_life & storage_location in tool_master if provided
-        if (ratedLife > 0 || cleanLoc) {
-          await query(`
-            UPDATE tool_master
-            SET
-              expected_life = CASE WHEN $1 > 0 THEN $1 ELSE expected_life END,
-              storage_location = CASE WHEN $2 <> '' THEN $2 ELSE storage_location END,
-              updated_at = NOW()
-            WHERE tool_id = $3
-          `, [ratedLife, cleanLoc, grn.tool_id]);
-        }
-
-        // 5c. Post INWARD audit transaction in tool_ledger
-        const poForLedger = await queryOne<{ po_no: string; vendor_name: string }>(
-          "SELECT po_no, vendor_name FROM p2p_po WHERE id = $1",
-          [grn.po_id]
+        const combinedType = (masterTool?.type || line.tool_type || "").toLowerCase();
+        const combinedName = (masterTool?.name || line.tool_name || "").toLowerCase();
+        const isInsert = Boolean(
+          combinedType.includes("insert") ||
+          combinedName.includes("insert") ||
+          combinedName.includes("isert") ||
+          line.tool_id.toLowerCase().includes("insert") ||
+          /^(sdi|ti|mi)\b/i.test(line.tool_id.trim())
         );
-        await query(`
-          INSERT INTO tool_ledger (
-            ts, tool_id, txn_type, qty, person, machine, tofrom, dc, condition, life, remarks, po_no, unit_price, issued_by
-          )
-          VALUES (
-            NOW(), $1, 'INWARD', $2, $3, '', $4, $5, 'NEW', $6, 'Direct Inward (Insert - Bypassed Shank Engraving)', $7, $8, $9
-          )
-        `, [
-          grn.tool_id,
-          aQty,
-          user.name || user.email || "inspector",
-          poForLedger?.vendor_name || "Vendor",
-          grn.dc_no || "",
-          ratedLife,
-          poForLedger?.po_no || "",
-          grn.unit_price || 0,
-          user.name || user.email || "inspector"
-        ]);
 
-        // 5d. Log in p2p_engraving with ADDED_TO_MASTER status for complete tracking
-        engravingRecord = await queryOne(`
-          INSERT INTO p2p_engraving (
-            engraving_no, qa_id, po_id, tool_id, qty, vendor_rated_life, unit_price, engraving_text,
-            is_engraved, engraved_by, engraved_at, is_added_to_inventory, status
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, NOW(), TRUE, 'ADDED_TO_MASTER')
-          RETURNING *
-        `, [
-          engraving_no,
-          newQa.id,
-          grn.po_id,
-          grn.tool_id,
-          aQty,
-          grn.vendor_rated_life || 0,
-          grn.unit_price || 0,
-          "N/A (Carbide Insert - No Shank Engraving Required)",
-          user.name || user.email || "qa_inspector"
-        ]);
-      } else {
-        // Solid tool with shank: queue for laser shank engraving
-        engravingRecord = await queryOne(`
-          INSERT INTO p2p_engraving (
+        engSeqNum += 1;
+        const engraving_no = `ENG-${today}-${String(engSeqNum).padStart(3, "0")}`;
+
+        if (isInsert) {
+          autoCommittedToStock = true;
+          const ratedLife = Number(grn.vendor_rated_life) || 0;
+
+          const existingInv = await queryOne(
+            "SELECT tool_id, avail, inuse FROM tool_inventory WHERE tool_id = $1",
+            [line.tool_id]
+          );
+          if (existingInv) {
+            await query(`
+              UPDATE tool_inventory
+              SET 
+                avail = COALESCE(avail, 0) + $1,
+                owned = COALESCE(owned, 0) + $1,
+                status = 'Available',
+                expected_life = CASE WHEN $2 > 0 THEN $2 ELSE expected_life END,
+                loc = CASE WHEN $3 <> '' THEN $3 ELSE loc END,
+                updated_at = NOW()
+              WHERE tool_id = $4
+            `, [lineQty, ratedLife, cleanLoc, line.tool_id]);
+          } else {
+            await query(`
+              INSERT INTO tool_inventory (
+                tool_id, name, type, loc, status,
+                avail, inuse, wregr, atregr, wscrap, scrap, owned,
+                expected_life, life_uom, updated_at
+              )
+              VALUES (
+                $1, $2, $3, COALESCE(NULLIF($4, ''), 'VSPL store'), 'Available',
+                $5, 0, 0, 0, 0, 0, $5,
+                $6, 'Meters', NOW()
+              )
+            `, [
+              line.tool_id,
+              masterTool?.name || line.tool_name || line.tool_id,
+              masterTool?.type || line.tool_type || "Insert",
+              cleanLoc || masterTool?.storage_location || "VSPL store",
+              lineQty,
+              ratedLife > 0 ? ratedLife : null,
+            ]);
+          }
+
+          if (ratedLife > 0 || cleanLoc) {
+            await query(`
+              UPDATE tool_master
+              SET
+                expected_life = CASE WHEN $1 > 0 THEN $1 ELSE expected_life END,
+                storage_location = CASE WHEN $2 <> '' THEN $2 ELSE storage_location END,
+                updated_at = NOW()
+              WHERE tool_id = $3
+            `, [ratedLife, cleanLoc, line.tool_id]);
+          }
+
+          await query(`
+            INSERT INTO tool_ledger (
+              ts, tool_id, txn_type, qty, person, machine, tofrom, dc, condition, life, remarks, po_no, unit_price, issued_by
+            )
+            VALUES (
+              NOW(), $1, 'INWARD', $2, $3, '', $4, $5, 'NEW', $6, 'Direct Inward (Insert - Bypassed Shank Engraving)', $7, $8, $9
+            )
+          `, [
+            line.tool_id,
+            lineQty,
+            user.name || user.email || "inspector",
+            poForLedger?.vendor_name || "Vendor",
+            grn.dc_no || "",
+            ratedLife,
+            poForLedger?.po_no || "",
+            grn.unit_price || 0,
+            user.name || user.email || "inspector"
+          ]);
+
+          engravingRecord = await queryOne(`
+            INSERT INTO p2p_engraving (
+              engraving_no, qa_id, po_id, tool_id, qty, vendor_rated_life, unit_price, engraving_text,
+              is_engraved, engraved_by, engraved_at, is_added_to_inventory, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, NOW(), TRUE, 'ADDED_TO_MASTER')
+            RETURNING *
+          `, [
             engraving_no,
-            qa_id,
-            po_id,
-            tool_id,
-            qty,
-            vendor_rated_life,
-            unit_price,
-            engraving_text,
-            status
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING_ENGRAVING')
-          RETURNING *
-        `, [
-          engraving_no,
-          newQa.id,
-          grn.po_id,
-          grn.tool_id,
-          aQty,
-          grn.vendor_rated_life || 0,
-          grn.unit_price || 0,
-          `VSPL / ${grn.tool_id}`
-        ]);
+            newQa.id,
+            grn.po_id,
+            line.tool_id,
+            lineQty,
+            grn.vendor_rated_life || 0,
+            grn.unit_price || 0,
+            "N/A (Carbide Insert - Direct Stock Inward)",
+            user.name || user.email || "qa_inspector"
+          ]);
+        } else {
+          engravingRecord = await queryOne(`
+            INSERT INTO p2p_engraving (
+              engraving_no, qa_id, po_id, tool_id, qty, vendor_rated_life, unit_price, engraving_text, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING_ENGRAVING')
+            RETURNING *
+          `, [
+            engraving_no,
+            newQa.id,
+            grn.po_id,
+            line.tool_id,
+            lineQty,
+            grn.vendor_rated_life || 0,
+            grn.unit_price || 0,
+            `VSPL / ${line.tool_id}`
+          ]);
+        }
       }
     }
 

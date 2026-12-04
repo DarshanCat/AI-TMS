@@ -190,6 +190,15 @@ interface GRNItem {
   accepted_qty: number | null;
   rejected_qty: number | null;
   qa_status: string | null;
+  items?: Array<{
+    id?: number;
+    tool_id: string;
+    tool_name?: string;
+    tool_type?: string;
+    ordered_qty: number;
+    received_qty: number;
+    tool_loc?: string;
+  }>;
 }
 
 interface QAItem {
@@ -1602,10 +1611,43 @@ export default function P2PConsole({
   };
 
   // Stores team starts GRN from PLACED PO
-  const startGRNFromPO = (po: POItem) => {
+  const [grnLineItems, setGrnLineItems] = useState<Array<{
+    tool_id: string;
+    tool_name: string;
+    tool_type: string;
+    ordered_qty: number;
+    received_qty: number;
+  }>>([]);
+  const [selectedGRNForDetails, setSelectedGRNForDetails] = useState<GRNItem | null>(null);
+
+  const initGRNLinesFromPO = (po: POItem) => {
     const remaining = po.qty - po.total_received_qty;
+    if (po.items && po.items.length > 0) {
+      const mapped = po.items.map((it) => ({
+        tool_id: it.tool_id,
+        tool_name: it.tool_name || it.tool_id,
+        tool_type: (it as any).tool_type || "Solid Carbide",
+        ordered_qty: Number(it.qty) || 1,
+        received_qty: Number(it.qty) || 1,
+      }));
+      setGrnLineItems(mapped);
+      setGrnReceivedQty(mapped.reduce((s, l) => s + l.received_qty, 0));
+    } else {
+      const qtyVal = remaining > 0 ? remaining : 1;
+      setGrnLineItems([{
+        tool_id: po.tool_id,
+        tool_name: po.tool_name || po.tool_id,
+        tool_type: po.tool_type || "Solid Carbide",
+        ordered_qty: po.qty,
+        received_qty: qtyVal,
+      }]);
+      setGrnReceivedQty(qtyVal);
+    }
+  };
+
+  const startGRNFromPO = (po: POItem) => {
     setGrnPoId(po.id);
-    setGrnReceivedQty(remaining > 0 ? remaining : 1);
+    initGRNLinesFromPO(po);
     setShowGRNModal(true);
   };
 
@@ -1617,6 +1659,10 @@ export default function P2PConsole({
       return;
     }
 
+    const totalFromLines = grnLineItems.length > 0
+      ? grnLineItems.reduce((s, l) => s + (Number(l.received_qty) || 0), 0)
+      : grnReceivedQty;
+
     setLoading(true);
     setMsg(null);
     try {
@@ -1627,7 +1673,8 @@ export default function P2PConsole({
           po_id: grnPoId,
           dc_no: grnDcNo,
           invoice_no: grnInvoiceNo,
-          received_qty: grnReceivedQty,
+          received_qty: totalFromLines,
+          items: grnLineItems,
           remarks: grnRemarks,
         }),
       });
@@ -3535,9 +3582,7 @@ export default function P2PConsole({
                 <button
                   onClick={() => {
                     if (activePoList.length > 0) {
-                      setGrnPoId(activePoList[0]?.id || null);
-                      setGrnReceivedQty(1);
-                      setShowGRNModal(true);
+                      startGRNFromPO(activePoList[0]);
                     } else {
                       alert("No placed or CEO-approved Purchase Orders pending inward receipt. A PO must be approved by the CEO before Stores can generate a GRN.");
                     }
@@ -3594,11 +3639,7 @@ export default function P2PConsole({
                       </div>
                       {canInwardGRN && activePoList.length > 0 && (
                         <button
-                          onClick={() => {
-                            setGrnPoId(activePoList[0]?.id || null);
-                            setGrnReceivedQty(1);
-                            setShowGRNModal(true);
-                          }}
+                          onClick={() => startGRNFromPO(activePoList[0])}
                           className="btn"
                           style={{ fontSize: 12, padding: "6px 16px" }}
                         >
@@ -3608,13 +3649,47 @@ export default function P2PConsole({
                     </td>
                   </tr>
                 ) : (
-                  grns.map((grn) => (
+                  grns.map((grn) => {
+                    const lineCount = grn.items?.length || 1;
+                    return (
                     <tr key={grn.id}>
-                      <td className="id" style={{ fontWeight: 700, color: "#8a5a12" }}>{grn.grn_no}</td>
+                      <td className="id">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedGRNForDetails(grn)}
+                          style={{
+                            background: "#fef3c7",
+                            border: "1px solid #fcd34d",
+                            color: "#92400e",
+                            fontWeight: 800,
+                            fontFamily: "var(--mono)",
+                            fontSize: 12,
+                            padding: "3px 8px",
+                            borderRadius: 4,
+                            cursor: "pointer",
+                          }}
+                          title="Click to view all tools received in this GRN"
+                        >
+                          {grn.grn_no}
+                        </button>
+                      </td>
                       <td className="id" style={{ color: "#61407e" }}>{grn.po_no}</td>
                       <td>
-                        <div className="id" style={{ fontWeight: 700 }}>{grn.tool_id}</div>
-                        <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>{grn.tool_name}</div>
+                        {lineCount > 1 && grn.items ? (
+                          <div>
+                            <div style={{ fontWeight: 700, color: "#8a5a12", display: "flex", alignItems: "center", gap: 6 }}>
+                              <span>📦 {lineCount} Tools</span>
+                            </div>
+                            <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 2 }}>
+                              {grn.items.map((it) => `${it.tool_id} (${it.received_qty})`).join(", ")}
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="id" style={{ fontWeight: 700 }}>{grn.tool_id}</div>
+                            <div style={{ fontSize: 11, color: "var(--ink-soft)" }}>{grn.tool_name}</div>
+                          </div>
+                        )}
                       </td>
                       <td style={{ fontSize: 12 }}>
                         <div>DC: {grn.dc_no || "—"}</div>
@@ -3644,6 +3719,23 @@ export default function P2PConsole({
                       </td>
                       <td className="right">
                         <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGRNForDetails(grn)}
+                            style={{
+                              background: "#fef3c7",
+                              color: "#92400e",
+                              border: "1px solid #fcd34d",
+                              borderRadius: 4,
+                              padding: "4px 8px",
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            👁️ Details
+                          </button>
+
                           {/* Accounts Record Payment */}
                           {grn.payment_status !== "PAYMENT_DONE" && canRecordPayment && (
                             <button
@@ -3684,7 +3776,8 @@ export default function P2PConsole({
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -7015,8 +7108,9 @@ export default function P2PConsole({
                     setGrnPoId(id || null);
                     const targetPo = pos.find((p) => p.id === id);
                     if (targetPo) {
-                      const remaining = targetPo.qty - targetPo.total_received_qty;
-                      setGrnReceivedQty(remaining > 0 ? remaining : 1);
+                      initGRNLinesFromPO(targetPo);
+                    } else {
+                      setGrnLineItems([]);
                     }
                   }}
                   required
@@ -7024,11 +7118,62 @@ export default function P2PConsole({
                   <option value="">-- Choose Placed PO --</option>
                   {activePoList.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.po_no} — {p.tool_id} ({p.qty - p.total_received_qty} remaining)
+                      {p.po_no} — {p.items && p.items.length > 1 ? `${p.items.length} Tools` : p.tool_id} ({p.qty - p.total_received_qty} remaining)
                     </option>
                   ))}
                 </select>
               </div>
+
+              {/* Per-Tool PO Line Items Table for GRN */}
+              {grnLineItems.length > 0 && (
+                <div style={{ marginBottom: 12, border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden" }}>
+                  <div style={{ background: "#fef3c7", padding: "6px 10px", fontSize: 11, fontWeight: 800, color: "#92400e", borderBottom: "1px solid #fde68a" }}>
+                    📦 Tools in this PO ({grnLineItems.length}) — Enter Received Qty per Tool
+                  </div>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                    <thead>
+                      <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", color: "#475569", textAlign: "left" }}>
+                        <th style={{ padding: "6px 8px" }}>Tool ID &amp; Specs</th>
+                        <th style={{ padding: "6px 8px", textAlign: "center", width: 70 }}>Ordered</th>
+                        <th style={{ padding: "6px 8px", textAlign: "center", width: 90 }}>Receiving *</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grnLineItems.map((line, idx) => (
+                        <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                          <td style={{ padding: "6px 8px" }}>
+                            <div style={{ fontWeight: 700, color: "#0f172a" }}>{line.tool_id}</div>
+                            {line.tool_name && line.tool_name !== line.tool_id && (
+                              <div style={{ fontSize: 10, color: "#64748b" }}>{line.tool_name}</div>
+                            )}
+                          </td>
+                          <td style={{ padding: "6px 8px", textAlign: "center", fontWeight: 600 }}>
+                            {line.ordered_qty}
+                          </td>
+                          <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                            <input
+                              type="number"
+                              min="0"
+                              max={line.ordered_qty}
+                              className="input"
+                              value={line.received_qty}
+                              onChange={(e) => {
+                                const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                setGrnLineItems((prev) => {
+                                  const next = prev.map((it, i) => (i === idx ? { ...it, received_qty: val } : it));
+                                  setGrnReceivedQty(next.reduce((s, it) => s + (Number(it.received_qty) || 0), 0));
+                                  return next;
+                                });
+                              }}
+                              style={{ padding: "4px 6px", fontSize: 12, width: 64, textAlign: "center", fontWeight: 700 }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
                 <div>
@@ -7116,6 +7261,135 @@ export default function P2PConsole({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: GRN DETAILS (MULTI-TOOL BREAKDOWN) ================= */}
+      {selectedGRNForDetails && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 8,
+              padding: 24,
+              width: 720,
+              maxWidth: "96%",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.25)",
+              maxHeight: "90vh",
+              overflowY: "auto",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div>
+                <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#8a5a12" }}>
+                  📥 GRN Details: {selectedGRNForDetails.grn_no}
+                </h2>
+                <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
+                  Linked PO: <strong>{selectedGRNForDetails.po_no}</strong> · Vendor: <strong>{selectedGRNForDetails.vendor_name}</strong>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedGRNForDetails(null)}
+                style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "var(--ink-soft)" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, background: "#fefce8", border: "1px solid #fde68a", borderRadius: 6, padding: 12, marginBottom: 16, fontSize: 12 }}>
+              <div><span style={{ color: "#64748b" }}>DC #:</span> <strong>{selectedGRNForDetails.dc_no || "—"}</strong></div>
+              <div><span style={{ color: "#64748b" }}>Invoice #:</span> <strong>{selectedGRNForDetails.invoice_no || "—"}</strong></div>
+              <div><span style={{ color: "#64748b" }}>Received By:</span> <strong>{selectedGRNForDetails.received_by}</strong></div>
+              <div><span style={{ color: "#64748b" }}>Received Date:</span> <strong>{new Date(selectedGRNForDetails.received_date).toLocaleDateString()}</strong></div>
+              <div><span style={{ color: "#64748b" }}>QA Status:</span> <strong>{selectedGRNForDetails.status}</strong></div>
+              <div><span style={{ color: "#64748b" }}>Payment:</span> <strong>{selectedGRNForDetails.payment_status}</strong></div>
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", marginBottom: 8 }}>
+              📦 Tools Included in this GRN ({selectedGRNForDetails.items?.length || 1})
+            </div>
+            <div style={{ border: "1px solid #e2e8f0", borderRadius: 6, overflow: "hidden", marginBottom: 16 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #cbd5e1", textAlign: "left", color: "#475569" }}>
+                    <th style={{ padding: "8px 10px", width: 35 }}>#</th>
+                    <th style={{ padding: "8px 10px" }}>Tool ID &amp; Description</th>
+                    <th style={{ padding: "8px 10px" }}>Inward Route</th>
+                    <th style={{ padding: "8px 10px", textAlign: "center" }}>Ordered</th>
+                    <th style={{ padding: "8px 10px", textAlign: "center" }}>Received</th>
+                    <th style={{ padding: "8px 10px" }}>Bin / Location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(selectedGRNForDetails.items && selectedGRNForDetails.items.length > 0
+                    ? selectedGRNForDetails.items
+                    : [{
+                        tool_id: selectedGRNForDetails.tool_id,
+                        tool_name: selectedGRNForDetails.tool_name,
+                        tool_type: selectedGRNForDetails.tool_type,
+                        ordered_qty: selectedGRNForDetails.ordered_qty,
+                        received_qty: selectedGRNForDetails.received_qty,
+                        tool_loc: selectedGRNForDetails.tool_loc,
+                      }]
+                  ).map((it, idx) => {
+                    const isInsert = Boolean(
+                      (it.tool_type || "").toLowerCase().includes("insert") ||
+                      (it.tool_name || "").toLowerCase().includes("insert") ||
+                      (it.tool_name || "").toLowerCase().includes("isert") ||
+                      (it.tool_id || "").toLowerCase().includes("insert") ||
+                      /^(sdi|ti|mi)\b/i.test((it.tool_id || "").trim())
+                    );
+                    return (
+                      <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                        <td style={{ padding: "8px 10px", color: "#94a3b8" }}>{idx + 1}</td>
+                        <td style={{ padding: "8px 10px" }}>
+                          <strong style={{ color: "#0f172a" }}>{it.tool_id}</strong>
+                          {it.tool_name && it.tool_name !== it.tool_id && (
+                            <div style={{ fontSize: 11, color: "#64748b" }}>{it.tool_name}</div>
+                          )}
+                        </td>
+                        <td style={{ padding: "8px 10px" }}>
+                          {isInsert ? (
+                            <span style={{ background: "#dcfce7", color: "#166534", padding: "2px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                              ✨ Insert → Direct Stock
+                            </span>
+                          ) : (
+                            <span style={{ background: "#fef3c7", color: "#92400e", padding: "2px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                              ⚡ Tool → QA &amp; Laser Engrave
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ padding: "8px 10px", textAlign: "center" }}>{it.ordered_qty}</td>
+                        <td style={{ padding: "8px 10px", textAlign: "center", fontWeight: 800, color: "#0f766e" }}>{it.received_qty}</td>
+                        <td style={{ padding: "8px 10px", fontSize: 11, color: "#475569" }}>{it.tool_loc || "VSPL store"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setSelectedGRNForDetails(null)}
+                style={{ background: "#1e4e5c", color: "#fff", border: "none", borderRadius: 6, padding: "8px 18px", fontWeight: 700, cursor: "pointer" }}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
